@@ -22,8 +22,19 @@ assert 'GOOGLE_OAUTH_CLIENT_SECRET' not in os.environ
 assert 'AUTH_DATABASE_URL' not in os.environ
 assert 'DOCKER_HOST' not in os.environ
 if name=='rclone':
-    assert a==['about','rcat-pos-backup:','--json']
-    print(json.dumps({'free': 10 if mode=='quota' else 2**33}))
+    if a[0]=='about':
+        assert a==['about','rcat-pos-backup:','--json']
+        if mode=='quota-api-fail': sys.exit(1)
+        quota=({'free':10} if mode=='quota' else {'free':None} if mode=='quota-null'
+            else {'total':2**33} if mode=='quota-incomplete' else {} if mode.startswith('unknown') else {'free':2**33})
+        print(json.dumps(quota))
+    elif a[0]=='size':
+        assert a==['size','rcat-pos-backup:existing','--json','--fast-list']
+        if mode=='unknown-size-fail': sys.exit(1)
+        size=(300*1024*1024 if mode=='unknown-budget' or
+            (mode=='unknown-budget-post' and (p/('c'*64)).exists()) else 2*1024*1024)
+        print(json.dumps({'count':100,'bytes':size,'sizeless':1 if mode=='unknown-sizeless' else 0}))
+    else: sys.exit(2)
 elif name=='docker':
     assert a.pop(0)=='--host=unix:///var/run/docker.sock'
     if a[0]=='ps':
@@ -44,7 +55,7 @@ elif name=='docker':
             sys.stdout.write('CREATE ROLE fixture;\n')
         elif 'pg_dump' in a[-1]:
             sys.stdout.buffer.write(b'PGDMPsynthetic')
-            if mode=='dump-fail': sys.exit(1)
+            if mode in ('dump-fail','unknown-upload-fail'): sys.exit(1)
         else: sys.exit(2)
     else: sys.exit(2)
 elif name=='restic':
@@ -60,7 +71,7 @@ elif name=='restic':
         (p/sid).write_bytes(result.stdout)
         print(json.dumps({'message_type':'summary','snapshot_id':sid,'total_bytes_processed':len(result.stdout)}))
     elif a[0]=='dump':
-        if mode=='readback-fail': sys.exit(1)
+        if mode in ('readback-fail','unknown-readback-fail'): sys.exit(1)
         sys.stdout.buffer.write((p/a[1]).read_bytes())
     else: sys.exit(2)
 `;
@@ -143,6 +154,44 @@ test("failed producer or readback never replaces last successful receipt", () =>
       assert.equal(f.receipt(), receipt, mode);
     }
   } finally { rmSync(f.dir, { recursive: true, force: true }); }
+});
+
+test("unreported Drive quota uses measured selected repository, not invented free capacity", () => {
+  const f = fixture();
+  try {
+    f.mode("unknown");
+    const check = f.run("check", false);
+    assert.equal(check.status, 0, check.stderr);
+    assert.match(check.stdout, /DRIVE_CAPACITY=UNREPORTED REPOSITORY_BYTES=2097152 REPOSITORY_BUDGET_BYTES=536870912/);
+    assert.doesNotMatch(check.stdout, /DRIVE_CAPACITY=PASS|FREE_BYTES=/);
+    assert.doesNotMatch(f.trace(), /"backup",|pg_dump/);
+    const result = f.run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /RCAT_POS_PORTAL_BACKUP=PASS/);
+    assert.equal(JSON.parse(f.receipt()).readbackVerified, true);
+    assert.equal(f.trace().trim().split("\n").map(JSON.parse)
+      .filter(([tool, action, target]) => tool === "rclone" && action === "size" && target === "rcat-pos-backup:existing").length, 3);
+  } finally { rmSync(f.dir, { recursive: true, force: true }); }
+});
+
+test("unknown or malformed quota fails closed when budget, write or readback checks fail", () => {
+  for (const mode of ["quota", "quota-null", "quota-incomplete", "quota-api-fail", "unknown-budget", "unknown-size-fail", "unknown-sizeless", "unknown-upload-fail", "unknown-readback-fail", "unknown-budget-post"]) {
+    const f = fixture();
+    try {
+      f.mode(mode);
+      const result = f.run();
+      assert.notEqual(result.status, 0, mode);
+      assert.doesNotMatch(result.stdout, /RCAT_POS_PORTAL_BACKUP=PASS/);
+      if (!['unknown-upload-fail','unknown-readback-fail','unknown-budget-post'].includes(mode))
+        assert.doesNotMatch(f.trace(), /"backup",|pg_dump/);
+      if (mode === 'unknown-budget-post')
+        assert.equal(JSON.parse(f.receipt()).readbackVerified, true);
+      else
+        assert.throws(() => f.receipt(), /ENOENT/);
+      if (mode.startsWith('quota')) assert.doesNotMatch(f.trace(), /"size",/);
+      assert.doesNotMatch(f.trace(), /"(forget|prune|init|unlock|rm)"/);
+    } finally { rmSync(f.dir, { recursive: true, force: true }); }
+  }
 });
 
 test("backup approval is protected; remote and source identity cannot drift", () => {
