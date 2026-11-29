@@ -40,3 +40,25 @@ The receipt may contain internal snapshot identifiers, never publish these or ra
 ## Tests/evidence
 
 Existing Foundation operations test entry includes isolated synthetic command fixtures for protected approval, source/remote binding, capacity, producer failure, full readback failure, and preservation of the last successful receipt. Timer examples remain uninstalled by CI. No real database, Drive credentials, production data, scheduler or paid services are used in tests.
+
+## Local watchdog — separate from backup installation
+
+The restricted pilot already has an active 00:00/12:00 backup and the first scheduled run passed ([live evidence](https://github.com/yiwssx/rcat-pos-system/issues/81#issuecomment-7259483293)). The watchdog closes a different gap: a disabled/missing timer or stale verified receipt can otherwise stay unnoticed even if no new backup failure is logged.
+
+- Read-only local check every 15 minutes. Validate the exact existing backup timer's enabled/active state, service result and protected paired role/database receipt. Signal `BACKUP_OVERDUE` at 15 hours (12-hour cadence + job timeout/slack) and `RPO_BREACH` at 24 hours, conservatively measured from backup start, not completion. A missing, unreadable/malformed, insecure, contradictory or unexpected future receipt and failed/inactive backup units also signal failure. Do not rerun an actual backup merely to test this checker.
+- Only fixed reason/status codes and age in minutes enter the journal. No snapshot IDs, account/recipient details, credentials or raw error output. No access to Drive, database, network or Docker; no deletion, restart, self-heal or new application image. This is local systemd/journal detection, **not delivered external notification**, live remote snapshot audit, full isolated restore, or proof that the host itself is reachable.
+- After exact source is reviewed/merged and the operator authorizes local installation, from the existing canonical checkout:
+
+  ```bash
+  cd /opt/rcat-pos-system
+  git pull --ff-only origin main
+  sudo -H bash scripts/ops/install-portal-watchdog.sh --apply </dev/null
+  ```
+
+  The standalone installer checks the existing backup state first. It refuses conflicting watchdog files/overrides and enables only the watchdog timer after a successful check. `PORTAL_WATCHDOG_INSTALL=PASS` confirms installation, not external alert delivery. Do not rerun the backup installer or deploy the application. An already-active watchdog uses the same unit name (no second timer). If it fails, inspect the fixed reason in `sudo journalctl -u rcat-pos-portal-watchdog.service -n 10 --no-pager`; resolve the actual cause, not by suppressing alerts, increasing the age bound or deleting backups. To pause an authorized watchdog installation, disable **only** `rcat-pos-portal-watchdog.timer`. Monitoring of the watchdog/host from outside the host and an authorized recipient/channel still require separate evidence. Root-only local diagnostics must not be copied to a public issue containing private host or customer data.
+
+## Retention decision before any destructive maintenance
+
+The owner chose the 90-day per-store slip image access/expiry policy; migration 050 already prevents normal image retrieval after this cutoff and provides a bounded DBA-only image purge (not the runtime API). Current full encrypted PostgreSQL backups also retain slip PNG bytes; expiry of normal access does not erase historical backup copies. Recovering an old snapshot can reintroduce expired payloads. Restore must remain isolated until expiry/access policy and any approved purge have been reapplied. Preserve financial/audit metadata, replay/digest records, Orders and payment states. No general order/ledger delete.
+
+The earlier proposed 14 daily / 4 weekly / 3 monthly snapshot selection is not an approved maximum age for private images nor active deletion authority. **Recommendation for a new owner decision:** keep the current 12-hour backups, consider a rolling 30-day maximum for full sensitive database/role pairs instead of monthly copies, and separately approve the bounded 90-day live image purge with monitored daily execution. This reduces old sensitive copies while keeping the 24-hour RPO target; it does not promise erasure at day 90 everywhere. At a daily purge cadence, retained logical backup images could persist roughly 90 + 1 + 30 days even before failed jobs, holds, provider trash/version retention, database physical remnants or separately held copies are considered. If a strict 90-day total image lifetime is required, a different backup/media lifecycle design is needed. Policy authority, dispute/hold exceptions, role scope, existing historical snapshot inventory/pair integrity, Drive deletion/trash semantics, dry-run exact keep/remove counts and current recoverable pair verification must be reviewed before any actual purge, forget or prune. The existing capacity gate remains unchanged. No retention deletion is implemented or activated by this watchdog.
