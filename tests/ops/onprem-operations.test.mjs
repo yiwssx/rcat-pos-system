@@ -301,3 +301,6 @@ import "./portal-watchdog.test.mjs";
 
 // Non-mutating scoped portal retention inventory.
 import "./portal-retention-preview.test.mjs";
+
+// Exact-pair expiry / protected review and initial no-op maintenance.
+import "./portal-retention.test.mjs";
