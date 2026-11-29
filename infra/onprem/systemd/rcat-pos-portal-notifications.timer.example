@@ -1,0 +1,12 @@
+# Local incident-triggered notifications; not an independent uptime monitor.
+[Unit]
+Description=RCAT POS check maintenance state for GitHub notifications
+
+[Timer]
+OnCalendar=*-*-* *:00/15:00
+Persistent=true
+AccuracySec=1min
+Unit=rcat-pos-portal-notifications.service
+
+[Install]
+WantedBy=timers.target
