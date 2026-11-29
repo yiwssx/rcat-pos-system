@@ -292,3 +292,6 @@ test("portal 049-054 read-only migration ledger plan rejects drift and preserves
   assert.match(source, /"paymentApproval": False/);
   assert.doesNotMatch(source, /compose\s+(?:up|run|build)|(?:DROP|TRUNCATE|DELETE)\s+(?:TABLE|FROM)/);
 });
+
+// Backup-only scheduled portal delta; existing Foundation operations job.
+import "./portal-scheduled-backup.test.mjs";

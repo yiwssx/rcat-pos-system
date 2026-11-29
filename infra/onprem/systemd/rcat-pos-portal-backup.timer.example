@@ -1,0 +1,13 @@
+# UNINSTALLED — do not enable alongside the original non-payment backup timer.
+[Unit]
+Description=RCAT POS portal backup twice daily (Bangkok)
+
+[Timer]
+OnCalendar=*-*-* 00:00:00 Asia/Bangkok
+OnCalendar=*-*-* 12:00:00 Asia/Bangkok
+Persistent=true
+AccuracySec=1min
+Unit=rcat-pos-portal-backup.service
+
+[Install]
+WantedBy=timers.target
