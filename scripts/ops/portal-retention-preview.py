@@ -41,7 +41,7 @@ def parse_time(value) -> dt.datetime:
     return date.astimezone(dt.timezone.utc)
 
 
-def plan_snapshots(rows, receipt, now: dt.datetime) -> dict:
+def plan_snapshots(rows, receipt, now: dt.datetime, candidate_pairs=None) -> dict:
     """Only exact recognized complete paired runs can be expiry candidates."""
     require(isinstance(rows, list) and bool(rows), "REPOSITORY_INVENTORY_INVALID")
     groups = {}
@@ -89,8 +89,11 @@ def plan_snapshots(rows, receipt, now: dt.datetime) -> dict:
             and latest["database"][0] == receipt["databaseSnapshot"]
             and latest["roles"][0] == receipt["rolesSnapshot"], "VERIFIED_PAIR_MISSING")
     require(all(m[1] > cutoff for m in latest.values()), "VERIFIED_PAIR_EXPIRED")
-    eligible = sum(1 for run, pair in complete.items()
-                   if run != receipt["runTag"] and all(m[1] <= cutoff for m in pair.values()))
+    candidates = [tuple(m[0] for m in pair.values()) for run, pair in sorted(complete.items())
+                  if run != receipt["runTag"] and all(m[1] <= cutoff for m in pair.values())]
+    if candidate_pairs is not None:
+        candidate_pairs.extend(candidates)
+    eligible = len(candidates)
     return {"snapshots": len(rows), "completePairs": len(complete),
             "expiredCandidatePairs": eligible, "expiredCandidateSnapshots": 2 * eligible,
             "retainedRecognizedPairs": len(complete) - eligible,

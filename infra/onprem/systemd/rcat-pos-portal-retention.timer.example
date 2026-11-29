@@ -1,0 +1,12 @@
+# 2h after midnight backup; shared lock prevents overlap after catch-up.
+[Unit]
+Description=RCAT POS daily restricted-pilot retention
+
+[Timer]
+OnCalendar=*-*-* 02:00:00 Asia/Bangkok
+Persistent=true
+AccuracySec=1min
+Unit=rcat-pos-portal-retention.service
+
+[Install]
+WantedBy=timers.target
