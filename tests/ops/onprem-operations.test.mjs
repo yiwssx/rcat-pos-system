@@ -298,3 +298,6 @@ import "./portal-scheduled-backup.test.mjs";
 
 // Read-only watchdog for the existing online-backup receipt and systemd status.
 import "./portal-watchdog.test.mjs";
+
+// Non-mutating scoped portal retention inventory.
+import "./portal-retention-preview.test.mjs";
