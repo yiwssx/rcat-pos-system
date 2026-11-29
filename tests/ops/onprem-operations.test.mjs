@@ -304,3 +304,6 @@ import "./portal-retention-preview.test.mjs";
 
 // Exact-pair expiry / protected review and initial no-op maintenance.
 import "./portal-retention.test.mjs";
+
+// Separate GitHub App notification-only scope and incident delivery deduplication.
+import "./portal-notifications.test.mjs";
