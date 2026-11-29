@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+from dataclasses import dataclass
 import fcntl
 import json
 import os
@@ -29,6 +30,9 @@ DOCKER = ["docker", "--host=unix:///var/run/docker.sock"]
 DBA = "rcat_pos_staging_dba"
 DB = "rcat_pos_staging"
 MIN_FREE = 256 * 1024 * 1024
+# Unknown provider quota is not unlimited: use a conservative, measured
+# repository-only budget with the same minimum headroom and growth gate.
+UNKNOWN_QUOTA_BUDGET = 512 * 1024 * 1024
 TAG = ["--tag", "rcat-pos-staging", "--tag", "rcat-pos-portal"]
 DB_FILE = "rcat-pos-staging.dump"
 ROLES_FILE = "rcat-pos-staging-roles.sql"
@@ -99,14 +103,47 @@ def call(argv: list[str], env: dict[str, str], label: str, timeout: int = 120) -
         raise Blocked(label + " unavailable or timed out") from exc
 
 
-def capacity(env: dict[str, str]) -> int:
+@dataclass(frozen=True)
+class Capacity:
+    available: int
+    repository_bytes: int | None = None
+
+    def report(self) -> str:
+        if self.repository_bytes is None:
+            return f"DRIVE_CAPACITY=PASS FREE_BYTES={self.available}"
+        return ("DRIVE_CAPACITY=UNREPORTED "
+                f"REPOSITORY_BYTES={self.repository_bytes} "
+                f"REPOSITORY_BUDGET_BYTES={UNKNOWN_QUOTA_BUDGET} "
+                f"REPOSITORY_BUDGET_HEADROOM_BYTES={self.available}")
+
+
+def capacity(env: dict[str, str]) -> Capacity:
     quota = json.loads(call(["rclone", "about", REMOTE, "--json"], env, "Drive quota"))
-    free = quota.get("free")
-    require(type(free) is int and free >= MIN_FREE, "Drive free capacity unknown or below 256 MiB")
-    return free
+    require(isinstance(quota, dict), "invalid Drive quota response")
+    if "free" in quota:
+        free = quota["free"]
+        require(type(free) is int and free >= MIN_FREE, "Drive free capacity invalid or below 256 MiB")
+        return Capacity(free)
+    # Observed operator response: {}. rclone omits values not supplied by a
+    # backend. Never equate an omitted quota with unlimited free storage.
+    # Reject inconsistent/malformed reports rather than bypass a known limit.
+    require("total" not in quota and set(quota) <= {"used", "trashed", "other", "objects"}
+            and all(type(v) is int and v >= 0 for v in quota.values()),
+            "incomplete or invalid Drive quota response")
+    repository = env["RESTIC_REPOSITORY"].removeprefix("rclone:")
+    require(repository.startswith(REMOTE), "unexpected measured repository")
+    usage = json.loads(call(["rclone", "size", repository, "--json", "--fast-list"],
+                            env, "repository size", 300))
+    require(isinstance(usage, dict), "invalid repository size response")
+    size, count, sizeless = usage.get("bytes"), usage.get("count"), usage.get("sizeless", 0)
+    require(type(size) is int and size > 0 and type(count) is int and count > 0
+            and type(sizeless) is int and sizeless == 0, "repository size unavailable or incomplete")
+    remaining = UNKNOWN_QUOTA_BUDGET - size
+    require(remaining >= MIN_FREE, "unreported Drive quota: repository budget headroom below 256 MiB")
+    return Capacity(remaining, size)
 
 
-def preflight(root: Path, env: dict[str, str]) -> tuple[str, int]:
+def preflight(root: Path, env: dict[str, str]) -> tuple[str, Capacity]:
     # Identify the running container, not a mutable Compose release tag.
     # Exact local Docker socket, project, service and portal-manifest identity.
     ids = call(DOCKER + ["ps", "--no-trunc", "--filter", "label=com.docker.compose.project=rcat-pos-staging",
@@ -223,15 +260,15 @@ def operate(args: argparse.Namespace) -> None:
                 fcntl.flock(rollout, fcntl.LOCK_SH | fcntl.LOCK_NB)
             except BlockingIOError as exc:
                 raise Blocked("migration rollout active; backup deferred") from exc
-            cid, free = preflight(root, env)
-            print(f"DRIVE_CAPACITY=PASS FREE_BYTES={free}", flush=True)
+            cid, space = preflight(root, env)
+            print(space.report(), flush=True)
             prior_receipt = state / "last-success.json"
             if prior_receipt.exists():
                 protected(prior_receipt)
                 last = json.loads(prior_receipt.read_text())
                 previous_size = last["databaseBytes"] + last["roleBytes"]
                 require(type(previous_size) is int and previous_size > 0
-                        and free >= max(MIN_FREE, 60 * previous_size),
+                        and space.available >= max(MIN_FREE, 60 * previous_size),
                         "insufficient projected capacity; retention not authorized")
             if args.action == "check":
                 print("PORTAL_BACKUP_PREFLIGHT=PASS", flush=True)
@@ -251,10 +288,11 @@ def operate(args: argparse.Namespace) -> None:
                 "databaseBytes": db_size, "roleBytes": roles_size, "runTag": run,
                 "readbackVerified": True, "isolatedRestoreRepeated": False,
             })
-            free = capacity(env)
-            require(free >= max(MIN_FREE, projected), "verified backup saved, but insufficient 30-day capacity; no deletion authorized")
+            space = capacity(env)
+            print(space.report(), flush=True)
+            require(space.available >= max(MIN_FREE, projected), "verified backup saved, but insufficient 30-day capacity; no deletion authorized")
             print(f"RCAT_POS_PORTAL_BACKUP=PASS DATABASE_BYTES={db_size} ROLE_BYTES={roles_size} "
-                  f"PROJECTED_30DAY_BYTES={projected} DRIVE_FREE_BYTES={free}", flush=True)
+                  f"PROJECTED_30DAY_BYTES={projected}", flush=True)
 
 
 def main() -> int:
