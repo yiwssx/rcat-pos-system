@@ -1,0 +1,23 @@
+# UNINSTALLED — additive backup-only owner approval and host installation required.
+[Unit]
+Description=RCAT POS restricted Staging portal encrypted online backup
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+StateDirectory=rcat-pos-portal-backup
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 /usr/local/lib/rcat-pos/portal-scheduled-backup.py backup --apply
+TimeoutStartSec=90min
+Nice=10
+NoNewPrivileges=true
+PrivateTmp=true
+StandardInput=null
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=rcat-pos-portal-backup
