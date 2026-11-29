@@ -295,3 +295,6 @@ test("portal 049-054 read-only migration ledger plan rejects drift and preserves
 
 // Backup-only scheduled portal delta; existing Foundation operations job.
 import "./portal-scheduled-backup.test.mjs";
+
+// Read-only watchdog for the existing online-backup receipt and systemd status.
+import "./portal-watchdog.test.mjs";
