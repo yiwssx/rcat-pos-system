@@ -13,7 +13,7 @@ existing restricted payment pilot change, or production authorization.
 | Database / initial DBA | `rcat_pos_nonpayment` / `rcat_nonpayment_dba` |
 | Runtime logins | `rcat_nonpayment_auth`, `rcat_nonpayment_tenant` |
 | Database volume | `rcat-pos-nonpayment-stage_postgres_data` |
-| Networks | `rcat-pos-nonpayment-stage_app_private`, `rcat-pos-nonpayment-stage_database_private`; both internal |
+| Networks | `rcat-pos-nonpayment-stage_app_private`, `rcat-pos-nonpayment-stage_database_private`; both internal; dedicated `rcat-pos-nonpayment-stage_customer_loopback` normal bridge only for Customer |
 | Customer only | proposed loopback `127.0.0.1:11990`; PostgreSQL/API have no published ports |
 | Independently reviewed checkout | `/opt/rcat-pos-nonpayment-stage/source` |
 | Private future root configuration | `/etc/rcat-pos-nonpayment-stage/` (root 0700; `stage.env` and `db-password` root 0600) |
@@ -30,7 +30,14 @@ The standalone manifest `infra/onprem/nonpayment/compose.json` is **not** an
 override of `compose.portal.yaml`, `compose.staging.yaml` or Local Demo.
 Payment QR/slip/finance approvals and development auth are literal false, with
 no interpolation for those decisions. Google and email credentials are empty;
-both Docker networks are internal. Database URLs have fixed isolated logins,
+API, PostgreSQL and setup use internal Docker networks only. The existing
+static Customer Nginx proxy alone also joins a dedicated normal bridge with
+default host binding `127.0.0.1`: Docker cannot publish ports for a container
+attached only to internal networks (no default gateway). The fixed published
+port remains loopback only. This proxy can have outbound connectivity;
+do not claim full Customer egress isolation. There are no external credentials,
+and the Nginx upstream is the fixed internal API. Do not expose public ingress.
+Database URLs have fixed isolated logins,
 host and database. No backup/retention/prod configuration is read. API and
 Customer images require exact GHCR digest subjects; PostgreSQL and setup images
 also require digest pins. No build, image pull, scheduler, auto-retry, external
@@ -58,12 +65,18 @@ mount, Docker socket or shared pilot volume is part of this manifest.
    explicit project name and project directory, sole exact env file, clean
    environment/context and local daemon; verify the actual rendered config,
    root-owned inputs, volume/network/port and running container identity.
+   Check actual loopback-only binding and direct/LAN exposure on the installed
+   Docker engine, and any required Customer egress restrictions. The API,
+   PostgreSQL and setup must not reach external networks. Port-map rendering
+   alone does not verify observed host connectivity.
    It must serialize first-install setup with an exclusive dedicated target lock
    and reject inherited Compose overrides or any shared-resource collision.
    No arbitrary command/path input or general-purpose Docker capability.
 5. A first-install-only opt-in `setup` container reuses the existing checksum
    migration runner. It refuses a nonfresh/unexpected database cluster and
    provisions only the two restricted logins plus a small synthetic catalog.
+   The database health check uses TCP loopback (the official image's temporary
+   Unix-socket-only initialization server must not be treated as setup-ready).
    No real user/tenant data import, restore from the restricted pilot, receiver,
    payment, slip, Order, session, demo password login or destructive cleanup.
    Failure stops; no replay, erase, volume replacement or implicit recovery.

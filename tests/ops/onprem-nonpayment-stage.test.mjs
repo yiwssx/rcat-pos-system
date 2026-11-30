@@ -34,12 +34,21 @@ test("nonpayment staging is distinct, fixed, local, and payment-disabled", () =>
   assert.deepEqual(cfg.volumes.nonpayment_postgres_data, { name: project + "_postgres_data" });
   assert.deepEqual(postgres.volumes, ["nonpayment_postgres_data:/var/lib/postgresql/data"]);
   assert.deepEqual(postgres.networks, ["database_private"]);
-  assert.deepEqual(customer.networks, ["app_private"]);
+  assert.deepEqual(customer.networks, ["app_private", "customer_loopback"]);
   assert.deepEqual(api.networks, ["app_private", "database_private"]);
   assert.deepEqual(setup.networks, ["database_private"]);
   for (const name of ["app_private", "database_private"]) {
     assert.deepEqual(cfg.networks[name], { name: project + "_" + name, internal: true });
   }
+  // A container solely on internal networks has no default gateway for
+  // publishing. Keep the existing Customer proxy alone on a loopback-default
+  // bridge; PostgreSQL, setup and API must never join that bridge.
+  assert.deepEqual(Object.keys(cfg.networks).sort(), ["app_private", "customer_loopback", "database_private"]);
+  assert.deepEqual(cfg.networks.customer_loopback, {
+    name: project + "_customer_loopback", driver: "bridge", internal: false,
+    driver_opts: { "com.docker.network.bridge.host_binding_ipv4": "127.0.0.1" },
+  });
+  assert.deepEqual(postgres.healthcheck.test, ["CMD", "pg_isready", "-h", "127.0.0.1", "-p", "5432", "-U", "rcat_nonpayment_dba", "-d", "rcat_pos_nonpayment"]);
   assert.deepEqual(customer.ports, ["127.0.0.1:11990:8080"]);
   for (const [name, service] of Object.entries(cfg.services)) {
     if (name !== "customer") assert.equal(service.ports, undefined);
@@ -169,6 +178,11 @@ test("Docker Compose resolves the pinned isolated configuration without payment 
     assert.equal(rendered.services.api.ports, undefined);
     assert.equal(rendered.services.postgres.ports, undefined);
     for (const name of ["database_private", "app_private"]) assert.equal(rendered.networks[name].internal, true);
+    assert.equal(Boolean(rendered.networks.customer_loopback.internal), false);
+    assert.equal(rendered.networks.customer_loopback.driver_opts["com.docker.network.bridge.host_binding_ipv4"], "127.0.0.1");
+    for (const [name, service] of Object.entries(rendered.services)) {
+      assert.equal(Object.hasOwn(service.networks, "customer_loopback"), name === "customer");
+    }
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }

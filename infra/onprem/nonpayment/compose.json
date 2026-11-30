@@ -15,7 +15,7 @@
       "networks": ["database_private"],
       "security_opt": ["no-new-privileges:true"],
       "healthcheck": {
-        "test": ["CMD", "pg_isready", "-U", "rcat_nonpayment_dba", "-d", "rcat_pos_nonpayment"],
+        "test": ["CMD", "pg_isready", "-h", "127.0.0.1", "-p", "5432", "-U", "rcat_nonpayment_dba", "-d", "rcat_pos_nonpayment"],
         "interval": "10s", "timeout": "5s", "retries": 12
       }
     },
@@ -64,7 +64,7 @@
       "restart": "no",
       "depends_on": {"api": {"condition": "service_healthy"}},
       "ports": ["127.0.0.1:11990:8080"],
-      "networks": ["app_private"],
+      "networks": ["app_private", "customer_loopback"],
       "security_opt": ["no-new-privileges:true"],
       "read_only": true,
       "tmpfs": ["/var/cache/nginx:rw,nosuid,size=32m", "/var/run:rw,nosuid,size=8m"],
@@ -105,7 +105,13 @@
   },
   "networks": {
     "app_private": {"name": "rcat-pos-nonpayment-stage_app_private", "internal": true},
-    "database_private": {"name": "rcat-pos-nonpayment-stage_database_private", "internal": true}
+    "database_private": {"name": "rcat-pos-nonpayment-stage_database_private", "internal": true},
+    "customer_loopback": {
+      "name": "rcat-pos-nonpayment-stage_customer_loopback",
+      "driver": "bridge",
+      "internal": false,
+      "driver_opts": {"com.docker.network.bridge.host_binding_ipv4": "127.0.0.1"}
+    }
   },
   "volumes": {
     "nonpayment_postgres_data": {"name": "rcat-pos-nonpayment-stage_postgres_data"}
