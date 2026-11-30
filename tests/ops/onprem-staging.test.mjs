@@ -161,3 +161,6 @@ test("the exact slip upload route admits the API's 512 KiB PNG cap without widen
   const api = readFileSync(join(root, "apps/api/src/main.ts"), "utf8");
   assert.match(api, /type: "image\/png", limit: "512kb"/);
 });
+
+// Keep the existing Foundation ops gate; no second workflow or dispatch.
+import "./onprem-nonpayment-stage.test.mjs";
