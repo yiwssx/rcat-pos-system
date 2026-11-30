@@ -152,15 +152,187 @@ test("checker does not expose a deployment or arbitrary target action", () => {
   assert.equal((result.stderr + result.stdout).includes(values[secrets[0]]), false);
 });
 
+// An inert guard consumes bytes only, never caller paths, shell commands,
+// receipts, asserted trust booleans, Docker actions or authorization.
+const renderProbe = `
+import json, runpy, sys
+scope = runpy.run_path(sys.argv[1])
+manifest, raw, secret, rendered = json.load(sys.stdin)
+try:
+    scope["validate_rendered_config"](manifest.encode("utf8"), raw.encode("utf8"),
+        secret.encode("utf8"), rendered.encode("utf8"))
+except scope["Refused"]:
+    print("REFUSED")
+else:
+    print("ACCEPTED")
+`;
+const manifestRaw = readFileSync(manifestPath, "utf8");
+function admitRendered(rendered, manifest = manifestRaw, raw = good) {
+  const result = spawnSync("python3", ["-c", renderProbe, checker], {
+    input: JSON.stringify([manifest, raw, dbSecret, rendered]),
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 0, "guard returned unexpected result");
+  assert.equal(result.stderr, "", "guard emitted unsafe/unexpected output");
+  assert.match(result.stdout, /^(ACCEPTED|REFUSED)\n$/);
+  return result.stdout.trim();
+}
+
+function syntheticComposeRendered() {
+  const expected = JSON.parse(manifestRaw.replace(/\$\{([A-Z0-9_]+):\?[^}]+\}/g,
+    (_, key) => values[key]));
+  for (const service of Object.values(expected.services)) {
+    service.networks = Object.fromEntries(service.networks.map((n) => [n, null]));
+    if (service.depends_on) {
+      for (const dep of Object.values(service.depends_on)) dep.required = true;
+    }
+    if (service.secrets) {
+      service.secrets = service.secrets.map((source) => ({ source }));
+    }
+    if (service.volumes) service.volumes = service.volumes.map((mount) => {
+      const [source, target, mode] = mount.split(":");
+      return mode === "ro"
+        ? { type: "bind", source, target, read_only: true, bind: { create_host_path: true } }
+        : { type: "volume", source, target, volume: {} };
+    });
+    if (service.ports) {
+      service.ports = service.ports.map((p) => {
+        const [host_ip, published, target] = p.split(":");
+        return { mode: "ingress", host_ip, published, target: Number(target), protocol: "tcp" };
+      });
+    }
+  }
+  return expected;
+}
+
+// CI-only troubleshooting of the synthetic Compose fixture. Compare schema
+// shape and equality, never emit the rendered document or any scalar values.
+function renderShapeDelta(expected, observed) {
+  const type = (v) => v === null ? "null" : Array.isArray(v) ? "array" : typeof v;
+  const changes = [];
+  const knownDefaults = new Set([
+    "external", "driver", "driver_opts", "internal", "restart", "required",
+    "target", "source", "read_only", "volume", "bind", "create_host_path",
+    "propagation", "mode", "protocol", "published", "host_ip", "name",
+    "ipv4_address", "ipv6_address", "ipam", "enable_ipv4", "enable_ipv6",
+    "network_mode", "attachable", "labels", "configs", "tmpfs", "size",
+    "nocopy", "selinux", "condition", "disabled", "start_period",
+    "start_interval", "version", "consistency", "command", "entrypoint",
+  ]);
+  function walk(a, b, path, depth = 0) {
+    if (changes.length >= 60 || depth > 12) return;
+    if (type(a) !== type(b)) {
+      changes.push(path + ": expected " + type(a) + ", got " + type(b));
+      return;
+    }
+    if (Array.isArray(a)) {
+      if (a.length !== b.length) changes.push(path + ": array lengths differ");
+      for (let i = 0; i < Math.min(a.length, b.length); i++) {
+        walk(a[i], b[i], path + "[" + i + "]", depth + 1);
+      }
+    } else if (type(a) === "object") {
+      for (const key of Object.keys(a)) {
+        if (!Object.hasOwn(b, key)) changes.push(path + "." + key + ": missing");
+        else walk(a[key], b[key], path + "." + key, depth + 1);
+      }
+      for (const key of Object.keys(b)) {
+        if (!Object.hasOwn(a, key)) {
+          changes.push(path + "." + (knownDefaults.has(key) ? key : "<unexpected-key>") +
+            ": additional " + type(b[key]));
+        }
+      }
+    } else if (!Object.is(a, b)) {
+      changes.push(path + ": " + type(a) + " differs");
+    }
+  }
+  walk(expected, observed, "$");
+  return changes.slice(0, 60);
+}
+
+test("rendered admission guard accepts exact manifest + normalized Compose only", () => {
+  const rendered = JSON.stringify(syntheticComposeRendered());
+  assert.equal(admitRendered(rendered), "ACCEPTED");
+  // Actual CI Compose 5.1.3 / compose-go v2.10.2 JSON defaults.
+  // Explicit null command/entrypoint inherits the image; no overrides.
+  const current = syntheticComposeRendered();
+  for (const service of Object.values(current.services)) {
+    if (!Object.hasOwn(service, "command")) service.command = null;
+    if (!Object.hasOwn(service, "entrypoint")) service.entrypoint = null;
+    for (const secret of service.secrets ?? []) secret.target = "/run/secrets/nonpayment_dba";
+    for (const mount of service.volumes ?? []) {
+      if (mount.type === "bind") mount.bind = {};
+    }
+  }
+  for (const network of Object.values(current.networks)) network.ipam = {};
+  delete current.networks.customer_loopback.internal;
+  current.secrets.nonpayment_dba.name = "rcat-pos-nonpayment-stage_nonpayment_dba";
+  assert.equal(admitRendered(JSON.stringify(current)), "ACCEPTED");
+  assert.equal(admitRendered(rendered, manifestRaw + "\n"), "REFUSED");
+  assert.equal(admitRendered(rendered, manifestRaw, good + "COMPOSE_FILE=/unsafe\n"), "REFUSED");
+  assert.equal(admitRendered(rendered.replace('"name":', '"name":"other","name":')), "REFUSED");
+  assert.equal(admitRendered(rendered.replace('"name":', '"unexpected":NaN,"name":')), "REFUSED");
+});
+
+test("rendered admission rejects all changed target/runtime/privilege and secret paths", () => {
+  const cases = [
+    (r) => { r.name = "rcat-pos-staging"; },
+    (r) => { r.services.api.image = "rcat-pos-api:latest"; },
+    (r) => { r.services.api.environment[flags[0]] = "true"; },
+    (r) => { r.services.api.environment.GOOGLE_OAUTH_CLIENT_SECRET = "unexpected"; },
+    (r) => { r.services.api.environment.AUTH_DATABASE_URL = "postgresql://other"; },
+    (r) => { r.services.api.privileged = true; },
+    (r) => { r.services.api.read_only = false; },
+    (r) => { r.services.api.networks.customer_loopback = null; },
+    (r) => { r.services.api.networks.app_private = { aliases: ["other"] }; },
+    (r) => { r.services.api.command = ["sh"]; },
+    (r) => { r.services.api.command = []; },
+    (r) => { r.services.api.entrypoint = ""; },
+    (r) => { r.services.setup.entrypoint = ["other"]; },
+    (r) => { r.services.setup.entrypoint = null; },
+    (r) => { delete r.services.setup.entrypoint; },
+    (r) => { r.services.setup.volumes[0].source = "/"; },
+    (r) => { r.services.setup.volumes[0].read_only = false; },
+    (r) => { r.services.setup.volumes[0].bind = { create_host_path: 1 }; },
+    (r) => { r.services.setup.volumes[0].bind = { create_host_path: false }; },
+    (r) => { r.services.setup.volumes[0].bind = { propagation: "rshared" }; },
+    (r) => { r.services.setup.secrets[0].source = "other"; },
+    (r) => { r.services.setup.secrets[0].target = "/run/secrets/other"; },
+    (r) => { r.services.customer.ports[0].host_ip = "0.0.0.0"; },
+    (r) => { r.services.customer.ports[0].published = "11991"; },
+    (r) => { r.services.customer.ports[0].protocol = "udp"; },
+    (r) => { r.services.customer.depends_on.api.required = false; },
+    (r) => { r.services.postgres.volumes[0].source = "other"; },
+    (r) => { r.services.postgres.volumes[0].read_only = true; },
+    (r) => { r.networks.database_private.internal = false; },
+    (r) => { delete r.networks.database_private.internal; },
+    (r) => { r.networks.customer_loopback.internal = true; },
+    (r) => { r.networks.database_private.ipam = { config: [{ subnet: "192.0.2.0/24" }] }; },
+    (r) => { r.networks.customer_loopback.driver_opts["com.docker.network.bridge.host_binding_ipv4"] = "0.0.0.0"; },
+    (r) => { r.networks.app_private.external = true; },
+    (r) => { r.volumes.nonpayment_postgres_data.name = "rcat-pos-staging_postgres_data"; },
+    (r) => { r.secrets.nonpayment_dba.file = "/etc/rcat-staging/secret"; },
+    (r) => { r.secrets.nonpayment_dba.name = "rcat-pos-staging_nonpayment_dba"; },
+    (r) => { r.services.extra = { image: "unexpected" }; },
+    (r) => { delete r.services.setup; },
+    (r) => { r.services = []; },
+  ];
+  for (const mutate of cases) {
+    const rendered = syntheticComposeRendered();
+    mutate(rendered);
+    assert.equal(admitRendered(JSON.stringify(rendered)), "REFUSED");
+  }
+});
+
 const docker = spawnSync("docker", ["compose", "version"], { encoding: "utf8" });
 test("Docker Compose resolves the pinned isolated configuration without payment overrides", {
-  skip: docker.status !== 0 ? "Docker Compose CLI unavailable; no runtime claimed" : false,
+  skip: docker.status !== 0 && !process.env.CI ? "Docker Compose CLI unavailable; no runtime claimed" : false,
 }, () => {
+  assert.equal(docker.status, 0, "Docker Compose CLI required for CI rendered-admission check");
   const temp = mkdtempSync(join(tmpdir(), "pos-nonpayment-config-"));
   try {
     const envFile = join(temp, "stage.env");
     writeFileSync(envFile, good, { mode: 0o600 });
-    const result = spawnSync("docker", ["compose", "--env-file", envFile, "-p", project, "-f", manifestPath, "config", "--format", "json"], {
+    const result = spawnSync("docker", ["compose", "--profile", "setup", "--env-file", envFile, "-p", project, "-f", manifestPath, "config", "--format", "json"], {
       env: {
         PATH: process.env.PATH, HOME: temp,
         ...Object.fromEntries(flags.map((flag) => [flag, "true"])),
@@ -168,6 +340,14 @@ test("Docker Compose resolves the pinned isolated configuration without payment 
       encoding: "utf8",
     });
     assert.equal(result.status, 0, "offline Compose config did not resolve");
+    const admitted = admitRendered(result.stdout);
+    if (admitted !== "ACCEPTED") {
+      // The test uses fake data; still log only known schema paths and types.
+      // No stdout/stderr from the Compose subprocess is ever shown.
+      const delta = renderShapeDelta(syntheticComposeRendered(), JSON.parse(result.stdout));
+      console.error("Synthetic Compose shape delta (no scalar values): " + JSON.stringify(delta));
+    }
+    assert.equal(admitted, "ACCEPTED", "rendered configuration violated the exact source guard");
     const rendered = JSON.parse(result.stdout);
     assert.equal(rendered.name, project);
     for (const flag of flags) assert.equal(rendered.services.api.environment[flag], "false");
