@@ -97,7 +97,7 @@
       "networks": ["database_private"],
       "security_opt": ["no-new-privileges:true"],
       "read_only": true,
-      "tmpfs": ["/tmp:rw,noexec,nosuid,size=16m"]
+      "tmpfs": ["/tmp:rw,noexec,nosuid,size=16m", "/var/lib/postgresql/data:ro,noexec,nosuid,nodev,size=1m"]
     }
   },
   "secrets": {

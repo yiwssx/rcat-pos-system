@@ -76,6 +76,10 @@ test("nonpayment staging is distinct, fixed, local, and payment-disabled", () =>
   assert.match(api.environment.TENANT_DATABASE_URL, /^postgresql:\/\/rcat_nonpayment_tenant:\$\{RCAT_NONPAYMENT_TENANT_PASSWORD:\?[^}]+\}@postgres:5432\/rcat_pos_nonpayment$/);
   assert.deepEqual(cfg.secrets, { nonpayment_dba: { file: "/etc/" + project + "/db-password" } });
   assert.deepEqual(setup.profiles, ["setup"]);
+  // The pinned upstream setup image declares VOLUME at its unused local PGDATA.
+  // Explicit tmpfs prevents Docker from creating an anonymous persistent volume.
+  assert.deepEqual(setup.tmpfs, ["/tmp:rw,noexec,nosuid,size=16m",
+    "/var/lib/postgresql/data:ro,noexec,nosuid,nodev,size=1m"]);
   assert.equal(setup.environment.PGPORT, "5432");
   assert.equal(setup.environment.PGDATABASE, "rcat_pos_nonpayment");
   assert.equal(setup.environment.PGUSER, "rcat_nonpayment_dba");
@@ -290,6 +294,9 @@ test("rendered admission rejects all changed target/runtime/privilege and secret
     (r) => { r.services.setup.entrypoint = ["other"]; },
     (r) => { r.services.setup.entrypoint = null; },
     (r) => { delete r.services.setup.entrypoint; },
+    (r) => { r.services.setup.tmpfs.pop(); },
+    (r) => { r.services.setup.tmpfs[1] = "/var/lib/postgresql/data:rw,size=1m"; },
+    (r) => { r.services.setup.tmpfs[1] = "/var/lib/postgresql/other:ro,noexec,nosuid,nodev,size=1m"; },
     (r) => { r.services.setup.volumes[0].source = "/"; },
     (r) => { r.services.setup.volumes[0].read_only = false; },
     (r) => { r.services.setup.volumes[0].bind = { create_host_path: 1 }; },
@@ -355,6 +362,7 @@ test("Docker Compose resolves the pinned isolated configuration without payment 
     assert.equal(rendered.services.customer.ports.length, 1);
     assert.equal(rendered.services.customer.ports[0].host_ip, "127.0.0.1");
     assert.equal(String(rendered.services.customer.ports[0].published), "11990");
+    assert.deepEqual(rendered.services.setup.tmpfs, cfg.services.setup.tmpfs);
     assert.equal(rendered.services.api.ports, undefined);
     assert.equal(rendered.services.postgres.ports, undefined);
     for (const name of ["database_private", "app_private"]) assert.equal(rendered.networks[name].internal, true);
