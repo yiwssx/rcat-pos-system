@@ -205,6 +205,50 @@ function syntheticComposeRendered() {
   return expected;
 }
 
+// CI-only troubleshooting of the synthetic Compose fixture. Compare schema
+// shape and equality, never emit the rendered document or any scalar values.
+function renderShapeDelta(expected, observed) {
+  const type = (v) => v === null ? "null" : Array.isArray(v) ? "array" : typeof v;
+  const changes = [];
+  const knownDefaults = new Set([
+    "external", "driver", "driver_opts", "internal", "restart", "required",
+    "target", "source", "read_only", "volume", "bind", "create_host_path",
+    "propagation", "mode", "protocol", "published", "host_ip", "name",
+    "ipv4_address", "ipv6_address", "ipam", "enable_ipv4", "enable_ipv6",
+    "network_mode", "attachable", "labels", "configs", "tmpfs", "size",
+    "nocopy", "selinux", "condition", "disabled", "start_period",
+    "start_interval", "version", "consistency",
+  ]);
+  function walk(a, b, path, depth = 0) {
+    if (changes.length >= 60 || depth > 12) return;
+    if (type(a) !== type(b)) {
+      changes.push(path + ": expected " + type(a) + ", got " + type(b));
+      return;
+    }
+    if (Array.isArray(a)) {
+      if (a.length !== b.length) changes.push(path + ": array lengths differ");
+      for (let i = 0; i < Math.min(a.length, b.length); i++) {
+        walk(a[i], b[i], path + "[" + i + "]", depth + 1);
+      }
+    } else if (type(a) === "object") {
+      for (const key of Object.keys(a)) {
+        if (!Object.hasOwn(b, key)) changes.push(path + "." + key + ": missing");
+        else walk(a[key], b[key], path + "." + key, depth + 1);
+      }
+      for (const key of Object.keys(b)) {
+        if (!Object.hasOwn(a, key)) {
+          changes.push(path + "." + (knownDefaults.has(key) ? key : "<unexpected-key>") +
+            ": additional " + type(b[key]));
+        }
+      }
+    } else if (!Object.is(a, b)) {
+      changes.push(path + ": " + type(a) + " differs");
+    }
+  }
+  walk(expected, observed, "$");
+  return changes.slice(0, 60);
+}
+
 test("rendered admission guard accepts exact manifest + normalized Compose only", () => {
   const rendered = JSON.stringify(syntheticComposeRendered());
   assert.equal(admitRendered(rendered), "ACCEPTED");
@@ -270,7 +314,14 @@ test("Docker Compose resolves the pinned isolated configuration without payment 
       encoding: "utf8",
     });
     assert.equal(result.status, 0, "offline Compose config did not resolve");
-    assert.equal(admitRendered(result.stdout), "ACCEPTED", "rendered configuration violated the exact source guard");
+    const admitted = admitRendered(result.stdout);
+    if (admitted !== "ACCEPTED") {
+      // The test uses fake data; still log only known schema paths and types.
+      // No stdout/stderr from the Compose subprocess is ever shown.
+      const delta = renderShapeDelta(syntheticComposeRendered(), JSON.parse(result.stdout));
+      console.error("Synthetic Compose shape delta (no scalar values): " + JSON.stringify(delta));
+    }
+    assert.equal(admitted, "ACCEPTED", "rendered configuration violated the exact source guard");
     const rendered = JSON.parse(result.stdout);
     assert.equal(rendered.name, project);
     for (const flag of flags) assert.equal(rendered.services.api.environment[flag], "false");
