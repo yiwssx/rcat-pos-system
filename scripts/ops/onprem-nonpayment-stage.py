@@ -24,10 +24,10 @@ SECRETS = tuple("RCAT_NONPAYMENT_" + name
 KEYS = set(DIGESTS + SECRETS)
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 HEX = re.compile(r"[0-9a-f]{64}\Z")
-# The exact reviewed, immutable standalone manifest from #187. Changing this
-# file requires a new source review of its complete privilege/isolation delta.
-COMPOSE_BLOB = "158d723e1f1e24298f3bb06444dda9d275c8647d"
-COMPOSE_SHA256 = "adf263cc932bbf6b45f258c2dac64bb4436cdeef5497139347b7746661957293"
+# The exact reviewed, immutable standalone manifest with the setup VOLUME
+# override. A change requires review of its complete privilege/isolation delta.
+COMPOSE_BLOB = "76ad558feba26d4691b2fb87aaa8eb74d0e296ab"
+COMPOSE_SHA256 = "7676ed0c22812f05abc2d67d87c4354890c7b96c2088aa1d7de672543a3e0b85"
 
 
 class Refused(ValueError):

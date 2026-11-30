@@ -73,7 +73,7 @@ mount, Docker socket or shared pilot volume is part of this manifest.
    and reject inherited Compose overrides or any shared-resource collision.
    No arbitrary command/path input or general-purpose Docker capability.
    The source-only `validate_rendered_config` guard in the existing checker
-   pins the exact #187 standalone manifest by Git blob and SHA-256, parses
+   pins the exact reviewed standalone manifest by Git blob and SHA-256, parses
    the same strict private configuration format and admits only complete
    matching rendered JSON after narrow, typed normalization of known Compose
    defaults (networks, dependencies, secrets, bind/volume mounts and published
@@ -95,6 +95,12 @@ mount, Docker socket or shared pilot volume is part of this manifest.
 5. A first-install-only opt-in `setup` container reuses the existing checksum
    migration runner. It refuses a nonfresh/unexpected database cluster and
    provisions only the two restricted logins plus a small synthetic catalog.
+   The pinned `postgres:16-bookworm` setup image declares an inherited
+   `VOLUME /var/lib/postgresql/data`; setup is only a remote PostgreSQL client.
+   Its unused local data directory is explicitly covered by a small read-only
+   tmpfs to prevent Docker from creating an anonymous persistent volume.
+   Retain the one named PostgreSQL volume only; independently check actual
+   setup mounts and absence of new anonymous volumes on the authorized Host.
    The database health check uses TCP loopback (the official image's temporary
    Unix-socket-only initialization server must not be treated as setup-ready).
    No real user/tenant data import, restore from the restricted pilot, receiver,
