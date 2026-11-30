@@ -93,8 +93,14 @@ def _drop_default(value, key, default):
         del value[key]
 
 
-def _renormalize(service):
+def _renormalize(service, expected):
     """Convert only reviewed Compose long-form defaults back to short form."""
+    # compose-go v2.10.2 deliberately serializes these omitted fields as
+    # null (inherit the immutable image defaults). Empty string/list or a
+    # command/entrypoint supplied where none was reviewed is not equivalent.
+    for key in ("command", "entrypoint"):
+        if key not in expected:
+            _drop_default(service, key, None)
     if "networks" in service:
         nets = service["networks"]
         if not isinstance(nets, dict) or any(v is not None and v != {} for v in nets.values()):
@@ -109,7 +115,8 @@ def _renormalize(service):
         for secret in service["secrets"]:
             if (not isinstance(secret, dict) or set(secret) - {"source", "target"}
                     or secret.get("source") != "nonpayment_dba"
-                    or ("target" in secret and secret["target"] != "nonpayment_dba")):
+                    or ("target" in secret and secret["target"] not in (
+                        "nonpayment_dba", "/run/secrets/nonpayment_dba"))):
                 raise Refused("unexpected service secret options")
             names.append(secret["source"])
         service["secrets"] = names
@@ -130,6 +137,10 @@ def _renormalize(service):
                 # The later launcher must separately verify all actual source
                 # paths/bytes/ownership and serialize before any Compose up.
                 _drop_default(mount, "bind", {"create_host_path": True})
+                # compose-go may omit the creation flag in its bind object.
+                # Accept only the empty object; unrelated bind options or
+                # explicit substitutions are not reviewed.
+                _drop_default(mount, "bind", {})
                 if (set(mount) != {"type", "source", "target", "read_only"}
                         or mount["read_only"] is not True):
                     raise Refused("unexpected or writable bind mount")
@@ -178,17 +189,25 @@ def validate_rendered_config(manifest_raw: bytes, config_raw: bytes,
             for key in ("networks", "volumes"):
                 if key in service:
                     service[key] = sorted(service[key])
-        for service in observed["services"].values():
-            _renormalize(service)
+        for name, service in observed["services"].items():
+            _renormalize(service, expected["services"][name])
         for kind in ("networks", "volumes", "secrets"):
             for name, item in observed[kind].items():
                 _drop_default(item, "external", False)
                 if kind == "networks":
+                    _drop_default(item, "ipam", {})
                     # Compose may render implicit false/internal and default
                     # bridge values explicitly. Never remove a reviewed field.
                     for key, default in (("driver", "bridge"), ("internal", False)):
                         if key not in expected[kind][name]:
                             _drop_default(item, key, default)
+                    # The reviewed customer bridge is explicitly non-internal;
+                    # compose-go omits its default false in JSON. The other
+                    # two reviewed internal=true networks may never be omitted.
+                    if expected[kind][name].get("internal") is False and "internal" not in item:
+                        item["internal"] = False
+                if kind == "secrets" and name == "nonpayment_dba":
+                    _drop_default(item, "name", "rcat-pos-nonpayment-stage_nonpayment_dba")
         # Canonical JSON equality is type-sensitive (unlike Python's bool/int
         # equality) and rejects all additional privilege, mount, env, image,
         # service, network, label, command and resource overrides.

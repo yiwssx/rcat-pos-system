@@ -217,7 +217,7 @@ function renderShapeDelta(expected, observed) {
     "ipv4_address", "ipv6_address", "ipam", "enable_ipv4", "enable_ipv6",
     "network_mode", "attachable", "labels", "configs", "tmpfs", "size",
     "nocopy", "selinux", "condition", "disabled", "start_period",
-    "start_interval", "version", "consistency",
+    "start_interval", "version", "consistency", "command", "entrypoint",
   ]);
   function walk(a, b, path, depth = 0) {
     if (changes.length >= 60 || depth > 12) return;
@@ -252,6 +252,21 @@ function renderShapeDelta(expected, observed) {
 test("rendered admission guard accepts exact manifest + normalized Compose only", () => {
   const rendered = JSON.stringify(syntheticComposeRendered());
   assert.equal(admitRendered(rendered), "ACCEPTED");
+  // Actual CI Compose 5.1.3 / compose-go v2.10.2 JSON defaults.
+  // Explicit null command/entrypoint inherits the image; no overrides.
+  const current = syntheticComposeRendered();
+  for (const service of Object.values(current.services)) {
+    if (!Object.hasOwn(service, "command")) service.command = null;
+    if (!Object.hasOwn(service, "entrypoint")) service.entrypoint = null;
+    for (const secret of service.secrets ?? []) secret.target = "/run/secrets/nonpayment_dba";
+    for (const mount of service.volumes ?? []) {
+      if (mount.type === "bind") mount.bind = {};
+    }
+  }
+  for (const network of Object.values(current.networks)) network.ipam = {};
+  delete current.networks.customer_loopback.internal;
+  current.secrets.nonpayment_dba.name = "rcat-pos-nonpayment-stage_nonpayment_dba";
+  assert.equal(admitRendered(JSON.stringify(current)), "ACCEPTED");
   assert.equal(admitRendered(rendered, manifestRaw + "\n"), "REFUSED");
   assert.equal(admitRendered(rendered, manifestRaw, good + "COMPOSE_FILE=/unsafe\n"), "REFUSED");
   assert.equal(admitRendered(rendered.replace('"name":', '"name":"other","name":')), "REFUSED");
@@ -270,11 +285,18 @@ test("rendered admission rejects all changed target/runtime/privilege and secret
     (r) => { r.services.api.networks.customer_loopback = null; },
     (r) => { r.services.api.networks.app_private = { aliases: ["other"] }; },
     (r) => { r.services.api.command = ["sh"]; },
+    (r) => { r.services.api.command = []; },
+    (r) => { r.services.api.entrypoint = ""; },
     (r) => { r.services.setup.entrypoint = ["other"]; },
+    (r) => { r.services.setup.entrypoint = null; },
+    (r) => { delete r.services.setup.entrypoint; },
     (r) => { r.services.setup.volumes[0].source = "/"; },
     (r) => { r.services.setup.volumes[0].read_only = false; },
     (r) => { r.services.setup.volumes[0].bind = { create_host_path: 1 }; },
+    (r) => { r.services.setup.volumes[0].bind = { create_host_path: false }; },
+    (r) => { r.services.setup.volumes[0].bind = { propagation: "rshared" }; },
     (r) => { r.services.setup.secrets[0].source = "other"; },
+    (r) => { r.services.setup.secrets[0].target = "/run/secrets/other"; },
     (r) => { r.services.customer.ports[0].host_ip = "0.0.0.0"; },
     (r) => { r.services.customer.ports[0].published = "11991"; },
     (r) => { r.services.customer.ports[0].protocol = "udp"; },
@@ -282,10 +304,14 @@ test("rendered admission rejects all changed target/runtime/privilege and secret
     (r) => { r.services.postgres.volumes[0].source = "other"; },
     (r) => { r.services.postgres.volumes[0].read_only = true; },
     (r) => { r.networks.database_private.internal = false; },
+    (r) => { delete r.networks.database_private.internal; },
+    (r) => { r.networks.customer_loopback.internal = true; },
+    (r) => { r.networks.database_private.ipam = { config: [{ subnet: "192.0.2.0/24" }] }; },
     (r) => { r.networks.customer_loopback.driver_opts["com.docker.network.bridge.host_binding_ipv4"] = "0.0.0.0"; },
     (r) => { r.networks.app_private.external = true; },
     (r) => { r.volumes.nonpayment_postgres_data.name = "rcat-pos-staging_postgres_data"; },
     (r) => { r.secrets.nonpayment_dba.file = "/etc/rcat-staging/secret"; },
+    (r) => { r.secrets.nonpayment_dba.name = "rcat-pos-staging_nonpayment_dba"; },
     (r) => { r.services.extra = { image: "unexpected" }; },
     (r) => { delete r.services.setup; },
     (r) => { r.services = []; },
