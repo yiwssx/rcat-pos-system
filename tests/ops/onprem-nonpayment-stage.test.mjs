@@ -1,0 +1,189 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { test } from "node:test";
+
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const manifestPath = join(root, "infra/onprem/nonpayment/compose.json");
+const bootstrap = join(dirname(manifestPath), "bootstrap.sh");
+const checker = join(root, "scripts/ops/onprem-nonpayment-stage.py");
+const cfg = JSON.parse(readFileSync(manifestPath, "utf8"));
+const project = "rcat-pos-nonpayment-stage";
+const flags = [
+  "RCAT_POS_PAYMENT_QR_RELEASE_APPROVED",
+  "RCAT_POS_PAYMENT_SLIP_RELEASE_APPROVED",
+  "RCAT_POS_PAYMENT_FINANCE_RELEASE_APPROVED",
+];
+const digests = ["API", "CUSTOMER", "POSTGRES", "SETUP"].map((name) => "RCAT_NONPAYMENT_" + name + "_DIGEST");
+const secrets = ["AUTH_PASSWORD", "TENANT_PASSWORD", "PEPPER"].map((name) => "RCAT_NONPAYMENT_" + name);
+const values = Object.fromEntries([
+  ...digests.map((key, i) => [key, "sha256:" + String(i + 1).repeat(64)]),
+  ...secrets.map((key, i) => [key, String(i + 5).repeat(64)]),
+]);
+const good = Object.entries(values).map(([key, value]) => key + "=" + value).join("\n") + "\n";
+const dbSecret = "8".repeat(64) + "\n";
+
+test("nonpayment staging is distinct, fixed, local, and payment-disabled", () => {
+  assert.equal(cfg.name, project);
+  const { postgres, api, customer, setup } = cfg.services;
+  assert.deepEqual(Object.keys(cfg.services).sort(), ["api", "customer", "postgres", "setup"]);
+  assert.deepEqual(Object.keys(cfg.volumes), ["nonpayment_postgres_data"]);
+  assert.deepEqual(cfg.volumes.nonpayment_postgres_data, { name: project + "_postgres_data" });
+  assert.deepEqual(postgres.volumes, ["nonpayment_postgres_data:/var/lib/postgresql/data"]);
+  assert.deepEqual(postgres.networks, ["database_private"]);
+  assert.deepEqual(customer.networks, ["app_private", "customer_loopback"]);
+  assert.deepEqual(api.networks, ["app_private", "database_private"]);
+  assert.deepEqual(setup.networks, ["database_private"]);
+  for (const name of ["app_private", "database_private"]) {
+    assert.deepEqual(cfg.networks[name], { name: project + "_" + name, internal: true });
+  }
+  // A container solely on internal networks has no default gateway for
+  // publishing. Keep the existing Customer proxy alone on a loopback-default
+  // bridge; PostgreSQL, setup and API must never join that bridge.
+  assert.deepEqual(Object.keys(cfg.networks).sort(), ["app_private", "customer_loopback", "database_private"]);
+  assert.deepEqual(cfg.networks.customer_loopback, {
+    name: project + "_customer_loopback", driver: "bridge", internal: false,
+    driver_opts: { "com.docker.network.bridge.host_binding_ipv4": "127.0.0.1" },
+  });
+  assert.deepEqual(postgres.healthcheck.test, ["CMD", "pg_isready", "-h", "127.0.0.1", "-p", "5432", "-U", "rcat_nonpayment_dba", "-d", "rcat_pos_nonpayment"]);
+  assert.deepEqual(customer.ports, ["127.0.0.1:11990:8080"]);
+  for (const [name, service] of Object.entries(cfg.services)) {
+    if (name !== "customer") assert.equal(service.ports, undefined);
+    assert.equal(service.build, undefined);
+    assert.equal(service.env_file, undefined);
+    assert.equal(service.privileged, undefined);
+    assert.equal(service.network_mode, undefined);
+    assert.equal(service.container_name, undefined);
+    assert.equal(service.pull_policy, "never");
+    assert.equal(service.restart, "no");
+    assert.match(service.image, /@\$\{RCAT_NONPAYMENT_[A-Z]+_DIGEST:\?[^}]+\}$/);
+  }
+  for (const flag of flags) assert.equal(api.environment[flag], "false");
+  assert.equal(api.environment.ENABLE_DEVELOPMENT_AUTH, "false");
+  assert.equal(api.environment.NODE_ENV, "production");
+  for (const key of [
+    "GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "GOOGLE_OAUTH_REDIRECT_URI",
+    "MAIL_PROVIDER", "MAIL_FROM_EMAIL", "RESEND_API_KEY", "EMAIL_ACTION_BASE_URL",
+  ]) assert.equal(api.environment[key], "");
+  assert.equal(api.environment.AUTH_ALLOWED_ORIGINS, "https://pos-nonpayment.invalid");
+  assert.equal(api.environment.CORS_ORIGINS, "https://pos-nonpayment.invalid");
+  assert.equal(postgres.environment.POSTGRES_DB, "rcat_pos_nonpayment");
+  assert.equal(postgres.environment.POSTGRES_USER, "rcat_nonpayment_dba");
+  assert.match(api.environment.AUTH_DATABASE_URL, /^postgresql:\/\/rcat_nonpayment_auth:\$\{RCAT_NONPAYMENT_AUTH_PASSWORD:\?[^}]+\}@postgres:5432\/rcat_pos_nonpayment$/);
+  assert.match(api.environment.TENANT_DATABASE_URL, /^postgresql:\/\/rcat_nonpayment_tenant:\$\{RCAT_NONPAYMENT_TENANT_PASSWORD:\?[^}]+\}@postgres:5432\/rcat_pos_nonpayment$/);
+  assert.deepEqual(cfg.secrets, { nonpayment_dba: { file: "/etc/" + project + "/db-password" } });
+  assert.deepEqual(setup.profiles, ["setup"]);
+  assert.equal(setup.environment.PGPORT, "5432");
+  assert.equal(setup.environment.PGDATABASE, "rcat_pos_nonpayment");
+  assert.equal(setup.environment.PGUSER, "rcat_nonpayment_dba");
+  for (const mount of setup.volumes) assert.match(mount, /^\/opt\/rcat-pos-nonpayment-stage\/source\/[^:]+:\/workspace\/[^:]+:ro$/);
+  assert.equal(api.volumes, undefined);
+  assert.equal(customer.volumes, undefined);
+});
+
+test("bootstrap refuses a non-isolated database target before any SQL", () => {
+  const syntax = spawnSync("bash", ["-n", bootstrap], { encoding: "utf8" });
+  assert.equal(syntax.status, 0);
+  const result = spawnSync("bash", [bootstrap], {
+    env: { PATH: process.env.PATH, PGHOST: "postgres", PGPORT: "5432", PGDATABASE: "rcat_pos_staging", PGUSER: "rcat_nonpayment_dba" },
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /NONPAYMENT_BOOTSTRAP_DENIED: unexpected database target/);
+  assert.equal(result.stdout, "");
+  const missing = spawnSync("bash", [bootstrap], {
+    env: { PATH: process.env.PATH, PGHOST: "postgres", PGPORT: "5432", PGDATABASE: "rcat_pos_nonpayment", PGUSER: "rcat_nonpayment_dba" },
+    encoding: "utf8",
+  });
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /distinct generated credentials required/);
+});
+
+const pythonProbe = `
+import json, runpy, sys
+scope = runpy.run_path(sys.argv[1])
+raw, secret = json.load(sys.stdin)
+try:
+    scope["parse_config"](raw.encode("utf8"), secret.encode("utf8"))
+except scope["Refused"]:
+    print("REFUSED")
+else:
+    print("ACCEPTED")
+`;
+function parse(raw, secret = dbSecret) {
+  const result = spawnSync("python3", ["-c", pythonProbe, checker], {
+    input: JSON.stringify([raw, secret]), encoding: "utf8",
+  });
+  assert.equal(result.status, 0, "strict parser returned unexpected result");
+  assert.equal(result.stderr, "", "strict parser exposed unexpected output");
+  return result.stdout.trim();
+}
+
+test("protected config accepts only complete disjoint digest pins and independent generated secrets", () => {
+  assert.equal(parse("# synthetic test values\n" + good), "ACCEPTED");
+  const cases = [
+    [good + flags[0] + "=true\n"],
+    [good + "COMPOSE_PROJECT_NAME=rcat-pos-staging\n"],
+    [good + "RCAT_NONPAYMENT_API_DIGEST=" + values[digests[0]] + "\n"],
+    [good.replace(digests[0] + "=" + values[digests[0]] + "\n", "")],
+    [good.replace(values[digests[0]], "latest")],
+    [good.replace(values[digests[0]], values[digests[1]])],
+    [good.replace(values[secrets[0]], values[secrets[1]])],
+    [good.replace(values[secrets[0]], "$(echo unsafe)")],
+    [good.replace(values[secrets[0]], "user:password")],
+    [good.replace("\n", "\r\n")],
+    [good + "\u0000"],
+    [good + "export " + secrets[0] + "=x\n"],
+    [good, values[secrets[2]]],
+    [good, ""],
+    ["", dbSecret],
+  ];
+  for (const [raw, secret] of cases) assert.equal(parse(raw, secret), "REFUSED");
+});
+
+test("checker does not expose a deployment or arbitrary target action", () => {
+  const result = spawnSync("python3", [checker, "deploy"], { encoding: "utf8" });
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, "");
+  assert.match(result.stderr, /NONPAYMENT_CONFIG_BLOCKED/);
+  assert.equal((result.stderr + result.stdout).includes(values[secrets[0]]), false);
+});
+
+const docker = spawnSync("docker", ["compose", "version"], { encoding: "utf8" });
+test("Docker Compose resolves the pinned isolated configuration without payment overrides", {
+  skip: docker.status !== 0 ? "Docker Compose CLI unavailable; no runtime claimed" : false,
+}, () => {
+  const temp = mkdtempSync(join(tmpdir(), "pos-nonpayment-config-"));
+  try {
+    const envFile = join(temp, "stage.env");
+    writeFileSync(envFile, good, { mode: 0o600 });
+    const result = spawnSync("docker", ["compose", "--env-file", envFile, "-p", project, "-f", manifestPath, "config", "--format", "json"], {
+      env: {
+        PATH: process.env.PATH, HOME: temp,
+        ...Object.fromEntries(flags.map((flag) => [flag, "true"])),
+      },
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, "offline Compose config did not resolve");
+    const rendered = JSON.parse(result.stdout);
+    assert.equal(rendered.name, project);
+    for (const flag of flags) assert.equal(rendered.services.api.environment[flag], "false");
+    assert.equal(rendered.services.api.image, "ghcr.io/yiwssx/rcat-pos-system-api@" + values[digests[0]]);
+    assert.equal(rendered.services.customer.ports.length, 1);
+    assert.equal(rendered.services.customer.ports[0].host_ip, "127.0.0.1");
+    assert.equal(String(rendered.services.customer.ports[0].published), "11990");
+    assert.equal(rendered.services.api.ports, undefined);
+    assert.equal(rendered.services.postgres.ports, undefined);
+    for (const name of ["database_private", "app_private"]) assert.equal(rendered.networks[name].internal, true);
+    assert.equal(Boolean(rendered.networks.customer_loopback.internal), false);
+    assert.equal(rendered.networks.customer_loopback.driver_opts["com.docker.network.bridge.host_binding_ipv4"], "127.0.0.1");
+    for (const [name, service] of Object.entries(rendered.services)) {
+      assert.equal(Object.hasOwn(service.networks, "customer_loopback"), name === "customer");
+    }
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
