@@ -72,6 +72,26 @@ mount, Docker socket or shared pilot volume is part of this manifest.
    It must serialize first-install setup with an exclusive dedicated target lock
    and reject inherited Compose overrides or any shared-resource collision.
    No arbitrary command/path input or general-purpose Docker capability.
+   The source-only `validate_rendered_config` guard in the existing checker
+   pins the exact #187 standalone manifest by Git blob and SHA-256, parses
+   the same strict private configuration format and admits only complete
+   matching rendered JSON after narrow, typed normalization of known Compose
+   defaults (networks, dependencies, secrets, bind/volume mounts and published
+   ports). Unknown options or drift fail closed. The checked-in test uses
+   synthetic hostile mutations and the existing offline Compose rendering
+   test invokes this guard where Docker Compose is available. The function
+   accepts bytes only from the future trusted local collector, not an issue
+   or caller-supplied path; it prints no secrets, does not call Docker, and
+   creates no admission receipt or authority. The only CLI action remains
+   `config-check`. A launcher must still read/revalidate the actual root-
+   protected immutable inputs, independently establish signed subjects/cache
+   and exact source identity, serialize and consume a separately authorized
+   one-use first-install intent, verify resources and actual connectivity, and
+   refuse unsupported Compose output without relaxing the guard. In particular
+   the reviewed short-form bind mounts have Compose's implicit host-path
+   creation default, so their actual existing root-protected source bytes
+   must be verified before execution. This source check is not a proof of
+   Host Compose version compatibility, isolation or deployment.
 5. A first-install-only opt-in `setup` container reuses the existing checksum
    migration runner. It refuses a nonfresh/unexpected database cluster and
    provisions only the two restricted logins plus a small synthetic catalog.

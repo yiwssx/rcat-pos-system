@@ -8,6 +8,8 @@ authorized Host setup and separate Stage policy are still necessary.
 from __future__ import annotations
 
 import os
+import hashlib
+import json
 from pathlib import Path
 import re
 import stat
@@ -22,6 +24,10 @@ SECRETS = tuple("RCAT_NONPAYMENT_" + name
 KEYS = set(DIGESTS + SECRETS)
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 HEX = re.compile(r"[0-9a-f]{64}\Z")
+# The exact reviewed, immutable standalone manifest from #187. Changing this
+# file requires a new source review of its complete privilege/isolation delta.
+COMPOSE_BLOB = "158d723e1f1e24298f3bb06444dda9d275c8647d"
+COMPOSE_SHA256 = "adf263cc932bbf6b45f258c2dac64bb4436cdeef5497139347b7746661957293"
 
 
 class Refused(ValueError):
@@ -56,6 +62,143 @@ def parse_config(raw: bytes, db_secret: bytes) -> dict[str, str]:
             or len({database_password, *(values[k] for k in SECRETS)}) != len(SECRETS) + 1):
         raise Refused("distinct image subjects and independent secret values required")
     return values
+
+
+def _unique_json(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise Refused("duplicate Compose JSON field")
+        result[key] = value
+    return result
+
+
+def _invalid_constant(_):
+    raise Refused("invalid Compose JSON constant")
+
+
+def _object(raw: bytes, maximum: int) -> dict:
+    if not 0 < len(raw) <= maximum:
+        raise Refused("invalid bounded Compose JSON length")
+    value = json.loads(raw, object_pairs_hook=_unique_json,
+                       parse_constant=_invalid_constant)
+    if not isinstance(value, dict):
+        raise Refused("invalid Compose JSON object")
+    return value
+
+
+def _drop_default(value, key, default):
+    # Only known, exact Compose defaults may disappear during normalization.
+    if key in value and json.dumps(value[key], sort_keys=True) == json.dumps(default, sort_keys=True):
+        del value[key]
+
+
+def _renormalize(service):
+    """Convert only reviewed Compose long-form defaults back to short form."""
+    if "networks" in service:
+        nets = service["networks"]
+        if not isinstance(nets, dict) or any(v is not None and v != {} for v in nets.values()):
+            raise Refused("unexpected service network options")
+        service["networks"] = sorted(nets)
+    if "depends_on" in service:
+        for value in service["depends_on"].values():
+            _drop_default(value, "required", True)
+            _drop_default(value, "restart", False)
+    if "secrets" in service:
+        names = []
+        for secret in service["secrets"]:
+            if (not isinstance(secret, dict) or set(secret) - {"source", "target"}
+                    or secret.get("source") != "nonpayment_dba"
+                    or ("target" in secret and secret["target"] != "nonpayment_dba")):
+                raise Refused("unexpected service secret options")
+            names.append(secret["source"])
+        service["secrets"] = names
+    if "volumes" in service:
+        mounts = []
+        for mount in service["volumes"]:
+            kind, source, target = mount["type"], mount["source"], mount["target"]
+            if not isinstance(source, str) or not isinstance(target, str) or ":" in source + target:
+                raise Refused("unexpected service mount")
+            if kind == "volume":
+                _drop_default(mount, "read_only", False)
+                _drop_default(mount, "volume", {})
+                if set(mount) != {"type", "source", "target"}:
+                    raise Refused("unexpected volume options")
+                mounts.append(source + ":" + target)
+            elif kind == "bind":
+                # The reviewed short-syntax manifest has this Compose default.
+                # The later launcher must separately verify all actual source
+                # paths/bytes/ownership and serialize before any Compose up.
+                _drop_default(mount, "bind", {"create_host_path": True})
+                if (set(mount) != {"type", "source", "target", "read_only"}
+                        or mount["read_only"] is not True):
+                    raise Refused("unexpected or writable bind mount")
+                mounts.append(source + ":" + target + ":ro")
+            else:
+                raise Refused("unexpected service mount type")
+        service["volumes"] = sorted(mounts)
+    if "ports" in service:
+        ports = []
+        for port in service["ports"]:
+            _drop_default(port, "mode", "ingress")
+            _drop_default(port, "protocol", "tcp")
+            if (set(port) != {"host_ip", "target", "published"}
+                    or type(port["target"]) is not int
+                    or type(port["published"]) not in (str, int)):
+                raise Refused("unexpected published port options")
+            ports.append(f'{port["host_ip"]}:{port["published"]}:{port["target"]}')
+        service["ports"] = ports
+
+
+def validate_rendered_config(manifest_raw: bytes, config_raw: bytes,
+                             db_secret: bytes, rendered_raw: bytes) -> None:
+    """Inert guard for a future trusted local launcher; never grants authority.
+
+    Its future caller must obtain the reviewed manifest and protected inputs
+    from the fixed root-controlled checkout, not from an Issue or request;
+    render with the clean local CLI using just that manifest/env/project; and
+    recheck protected source, actual signed subjects/cache, resource identity,
+    one-shot authorization and observed connectivity separately. No Docker or
+    filesystem operation occurs here and no supplied data is ever logged.
+    """
+    if (len(manifest_raw) > 65536 or hashlib.sha256(manifest_raw).hexdigest() != COMPOSE_SHA256
+            or hashlib.sha1(b"blob " + str(len(manifest_raw)).encode("ascii") + b"\0"
+                            + manifest_raw).hexdigest() != COMPOSE_BLOB):
+        raise Refused("standalone Compose differs from reviewed source")
+    values = parse_config(config_raw, db_secret)
+    try:
+        # Substitute only the exact reviewed required variable placeholders.
+        # Strict config values contain only hex or sha256:<hex>, not JSON
+        # syntax, interpolation, whitespace or shell metacharacters.
+        expanded = re.sub(r"\$\{([A-Z0-9_]+):\?[^}]+\}",
+                          lambda m: values[m.group(1)], manifest_raw.decode("ascii"))
+        expected = _object(expanded.encode("ascii"), 65536)
+        observed = _object(rendered_raw, 131072)
+        for service in expected["services"].values():
+            for key in ("networks", "volumes"):
+                if key in service:
+                    service[key] = sorted(service[key])
+        for service in observed["services"].values():
+            _renormalize(service)
+        for kind in ("networks", "volumes", "secrets"):
+            for name, item in observed[kind].items():
+                _drop_default(item, "external", False)
+                if kind == "networks":
+                    # Compose may render implicit false/internal and default
+                    # bridge values explicitly. Never remove a reviewed field.
+                    for key, default in (("driver", "bridge"), ("internal", False)):
+                        if key not in expected[kind][name]:
+                            _drop_default(item, key, default)
+        # Canonical JSON equality is type-sensitive (unlike Python's bool/int
+        # equality) and rejects all additional privilege, mount, env, image,
+        # service, network, label, command and resource overrides.
+        if json.dumps(observed, sort_keys=True) != json.dumps(expected, sort_keys=True):
+            raise Refused("rendered Compose differs from standalone configuration")
+    except Refused:
+        raise
+    except (ValueError, TypeError, KeyError, AttributeError, UnicodeError, RecursionError):
+        # Parsing exceptions may contain protected values. Never forward them.
+        raise Refused("invalid or unsupported rendered Compose configuration") from None
 
 
 def read_private(path: Path, maximum: int) -> bytes:

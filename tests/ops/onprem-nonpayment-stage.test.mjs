@@ -152,15 +152,117 @@ test("checker does not expose a deployment or arbitrary target action", () => {
   assert.equal((result.stderr + result.stdout).includes(values[secrets[0]]), false);
 });
 
+// An inert guard consumes bytes only, never caller paths, shell commands,
+// receipts, asserted trust booleans, Docker actions or authorization.
+const renderProbe = `
+import json, runpy, sys
+scope = runpy.run_path(sys.argv[1])
+manifest, raw, secret, rendered = json.load(sys.stdin)
+try:
+    scope["validate_rendered_config"](manifest.encode("utf8"), raw.encode("utf8"),
+        secret.encode("utf8"), rendered.encode("utf8"))
+except scope["Refused"]:
+    print("REFUSED")
+else:
+    print("ACCEPTED")
+`;
+const manifestRaw = readFileSync(manifestPath, "utf8");
+function admitRendered(rendered, manifest = manifestRaw, raw = good) {
+  const result = spawnSync("python3", ["-c", renderProbe, checker], {
+    input: JSON.stringify([manifest, raw, dbSecret, rendered]),
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 0, "guard returned unexpected result");
+  assert.equal(result.stderr, "", "guard emitted unsafe/unexpected output");
+  assert.match(result.stdout, /^(ACCEPTED|REFUSED)\n$/);
+  return result.stdout.trim();
+}
+
+function syntheticComposeRendered() {
+  const expected = JSON.parse(manifestRaw.replace(/\$\{([A-Z0-9_]+):\?[^}]+\}/g,
+    (_, key) => values[key]));
+  for (const service of Object.values(expected.services)) {
+    service.networks = Object.fromEntries(service.networks.map((n) => [n, null]));
+    if (service.depends_on) {
+      for (const dep of Object.values(service.depends_on)) dep.required = true;
+    }
+    if (service.secrets) {
+      service.secrets = service.secrets.map((source) => ({ source }));
+    }
+    if (service.volumes) service.volumes = service.volumes.map((mount) => {
+      const [source, target, mode] = mount.split(":");
+      return mode === "ro"
+        ? { type: "bind", source, target, read_only: true, bind: { create_host_path: true } }
+        : { type: "volume", source, target, volume: {} };
+    });
+    if (service.ports) {
+      service.ports = service.ports.map((p) => {
+        const [host_ip, published, target] = p.split(":");
+        return { mode: "ingress", host_ip, published, target: Number(target), protocol: "tcp" };
+      });
+    }
+  }
+  return expected;
+}
+
+test("rendered admission guard accepts exact manifest + normalized Compose only", () => {
+  const rendered = JSON.stringify(syntheticComposeRendered());
+  assert.equal(admitRendered(rendered), "ACCEPTED");
+  assert.equal(admitRendered(rendered, manifestRaw + "\n"), "REFUSED");
+  assert.equal(admitRendered(rendered, manifestRaw, good + "COMPOSE_FILE=/unsafe\n"), "REFUSED");
+  assert.equal(admitRendered(rendered.replace('"name":', '"name":"other","name":')), "REFUSED");
+  assert.equal(admitRendered(rendered.replace('"name":', '"unexpected":NaN,"name":')), "REFUSED");
+});
+
+test("rendered admission rejects all changed target/runtime/privilege and secret paths", () => {
+  const cases = [
+    (r) => { r.name = "rcat-pos-staging"; },
+    (r) => { r.services.api.image = "rcat-pos-api:latest"; },
+    (r) => { r.services.api.environment[flags[0]] = "true"; },
+    (r) => { r.services.api.environment.GOOGLE_OAUTH_CLIENT_SECRET = "unexpected"; },
+    (r) => { r.services.api.environment.AUTH_DATABASE_URL = "postgresql://other"; },
+    (r) => { r.services.api.privileged = true; },
+    (r) => { r.services.api.read_only = false; },
+    (r) => { r.services.api.networks.customer_loopback = null; },
+    (r) => { r.services.api.networks.app_private = { aliases: ["other"] }; },
+    (r) => { r.services.api.command = ["sh"]; },
+    (r) => { r.services.setup.entrypoint = ["other"]; },
+    (r) => { r.services.setup.volumes[0].source = "/"; },
+    (r) => { r.services.setup.volumes[0].read_only = false; },
+    (r) => { r.services.setup.volumes[0].bind = { create_host_path: 1 }; },
+    (r) => { r.services.setup.secrets[0].source = "other"; },
+    (r) => { r.services.customer.ports[0].host_ip = "0.0.0.0"; },
+    (r) => { r.services.customer.ports[0].published = "11991"; },
+    (r) => { r.services.customer.ports[0].protocol = "udp"; },
+    (r) => { r.services.customer.depends_on.api.required = false; },
+    (r) => { r.services.postgres.volumes[0].source = "other"; },
+    (r) => { r.services.postgres.volumes[0].read_only = true; },
+    (r) => { r.networks.database_private.internal = false; },
+    (r) => { r.networks.customer_loopback.driver_opts["com.docker.network.bridge.host_binding_ipv4"] = "0.0.0.0"; },
+    (r) => { r.networks.app_private.external = true; },
+    (r) => { r.volumes.nonpayment_postgres_data.name = "rcat-pos-staging_postgres_data"; },
+    (r) => { r.secrets.nonpayment_dba.file = "/etc/rcat-staging/secret"; },
+    (r) => { r.services.extra = { image: "unexpected" }; },
+    (r) => { delete r.services.setup; },
+    (r) => { r.services = []; },
+  ];
+  for (const mutate of cases) {
+    const rendered = syntheticComposeRendered();
+    mutate(rendered);
+    assert.equal(admitRendered(JSON.stringify(rendered)), "REFUSED");
+  }
+});
+
 const docker = spawnSync("docker", ["compose", "version"], { encoding: "utf8" });
 test("Docker Compose resolves the pinned isolated configuration without payment overrides", {
-  skip: docker.status !== 0 ? "Docker Compose CLI unavailable; no runtime claimed" : false,
+  skip: docker.status !== 0 && !process.env.CI ? "Docker Compose CLI unavailable; no runtime claimed" : false,
 }, () => {
+  assert.equal(docker.status, 0, "Docker Compose CLI required for CI rendered-admission check");
   const temp = mkdtempSync(join(tmpdir(), "pos-nonpayment-config-"));
   try {
     const envFile = join(temp, "stage.env");
     writeFileSync(envFile, good, { mode: 0o600 });
-    const result = spawnSync("docker", ["compose", "--env-file", envFile, "-p", project, "-f", manifestPath, "config", "--format", "json"], {
+    const result = spawnSync("docker", ["compose", "--profile", "setup", "--env-file", envFile, "-p", project, "-f", manifestPath, "config", "--format", "json"], {
       env: {
         PATH: process.env.PATH, HOME: temp,
         ...Object.fromEntries(flags.map((flag) => [flag, "true"])),
@@ -168,6 +270,7 @@ test("Docker Compose resolves the pinned isolated configuration without payment 
       encoding: "utf8",
     });
     assert.equal(result.status, 0, "offline Compose config did not resolve");
+    assert.equal(admitRendered(result.stdout), "ACCEPTED", "rendered configuration violated the exact source guard");
     const rendered = JSON.parse(result.stdout);
     assert.equal(rendered.name, project);
     for (const flag of flags) assert.equal(rendered.services.api.environment[flag], "false");
