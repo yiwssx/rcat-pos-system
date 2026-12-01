@@ -196,6 +196,129 @@ exit "$MOCK_SEED_RC"
   }
 });
 
+// The exact reviewed PostgreSQL and setup images, on a disposable hosted CI
+// runner only. Do not pull/run containers on a developer or operator host.
+const hostedActions = process.env.CI === "true" &&
+  process.env.GITHUB_ACTIONS === "true" &&
+  process.env.RUNNER_ENVIRONMENT === "github-hosted";
+test("hosted CI: real pinned PostgreSQL seed and launcher DB proofs", {
+  skip: hostedActions ? false : "requires an ephemeral GitHub-hosted CI runner",
+  timeout: 180000,
+}, () => {
+  const temp = mkdtempSync(join(tmpdir(), "pos-nonpayment-ci-"));
+  const prefix = "rcat-pos-bootstrap-ci-" + temp.slice(-6).toLowerCase();
+  const network = prefix + "-network";
+  const pg = "postgres:16-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139";
+  const setup = "postgres:16-bookworm@sha256:5264710be20f409750ac6dc4e5706dcef929c87e241605463f0f9aefa932a8d9";
+  const dockerOptions = ["--host", "unix:///var/run/docker.sock", "--config", temp];
+  const durable = [];
+  let ownNetwork = false;
+  function invoke(args, timeout = 15000) {
+    return spawnSync("docker", [...dockerOptions, ...args], {
+      env: { PATH: process.env.PATH, HOME: temp },
+      encoding: "utf8", timeout,
+    });
+  }
+  function check(args, label, timeout) {
+    const result = invoke(args, timeout);
+    // Do not emit CLI arguments, raw SQL, env or container logs.
+    assert.equal(result.status, 0, label);
+    return result.stdout.trim();
+  }
+  function container(args, label) {
+    const id = check(["create", ...args], label);
+    assert.match(id, /^[0-9a-f]{64}$/);
+    durable.push(id);
+    return id;
+  }
+  const sleep = new Int32Array(new SharedArrayBuffer(4));
+  try {
+    const secret = join(temp, "db-password");
+    writeFileSync(secret, dbSecret, { mode: 0o600 });
+    check(["pull", "--platform", "linux/amd64", pg], "CI postgres image pull failed", 40000);
+    check(["pull", "--platform", "linux/amd64", setup], "CI setup image pull failed", 40000);
+    check(["network", "create", "--internal", network], "CI isolated network creation failed");
+    ownNetwork = true;
+    const secretMount = ["--mount", "type=bind,src=" + secret + ",dst=/run/secrets/nonpayment_dba,readonly"];
+    const pgId = container([
+      "--name", prefix + "-db", "--platform", "linux/amd64", "--pull", "never",
+      "--network", network, "--network-alias", "postgres",
+      "--tmpfs", "/var/lib/postgresql/data:rw,size=256m",
+      "--security-opt", "no-new-privileges:true",
+      "-e", "POSTGRES_DB=rcat_pos_nonpayment", "-e", "POSTGRES_USER=rcat_nonpayment_dba",
+      "-e", "POSTGRES_PASSWORD_FILE=/run/secrets/nonpayment_dba",
+      ...secretMount, pg,
+    ], "CI postgres container creation failed");
+    check(["start", pgId], "CI postgres start failed");
+    const until = Date.now() + 30000;
+    let ready = false;
+    do {
+      const probe = invoke(["exec", pgId, "pg_isready", "-h", "127.0.0.1",
+        "-p", "5432", "-U", "rcat_nonpayment_dba", "-d", "rcat_pos_nonpayment"], 5000);
+      ready = probe.status === 0;
+      if (!ready) Atomics.wait(sleep, 0, 0, 500);
+    } while (!ready && Date.now() < until);
+    assert.ok(ready, "CI postgres not ready");
+    const setupId = container([
+      "--name", prefix + "-setup", "--platform", "linux/amd64", "--pull", "never",
+      "--network", network, "--read-only", "--security-opt", "no-new-privileges:true",
+      "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m",
+      "--tmpfs", "/var/lib/postgresql/data:ro,noexec,nosuid,nodev,size=1m",
+      "-e", "PGHOST=postgres", "-e", "PGPORT=5432", "-e", "PGDATABASE=rcat_pos_nonpayment",
+      "-e", "PGUSER=rcat_nonpayment_dba",
+      "-e", "RCAT_NONPAYMENT_AUTH_PASSWORD=" + values[secrets[0]],
+      "-e", "RCAT_NONPAYMENT_TENANT_PASSWORD=" + values[secrets[1]],
+      ...secretMount,
+      ...["db/migrations", "scripts/db/migrate.sh", "infra/onprem/nonpayment/bootstrap.sh"].flatMap(path => [
+        "--mount", "type=bind,src=" + join(root, path) + ",dst=/workspace/" + path + ",readonly",
+      ]),
+      "--entrypoint", "/bin/bash", setup, "/workspace/infra/onprem/nonpayment/bootstrap.sh",
+    ], "CI setup container creation failed");
+    check(["start", "--attach", setupId], "CI bootstrap reported failure", 70000);
+    assert.equal(check(["inspect", "--format", "{{.State.ExitCode}}", setupId], "CI setup state unavailable"), "0");
+
+    // Use the actual first-install implementation's DB checks, directing its
+    // fixed read-only psql exec ONLY to the unique disposable CI container.
+    const verify = spawnSync("python3", ["-c", `
+import hashlib, pathlib, runpy, subprocess, sys
+root, target, config = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+l = runpy.run_path(root / "scripts/ops/onprem-nonpayment-first-install.py")
+pins = {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in (root / "db/migrations").glob("[0-9][0-9][0-9]_*.sql")}
+assert len(pins) == 54
+class CiOnly:
+    def docker(self, *args, command_input):
+        assert args[:3] == ("exec", "-i", l["PROJECT"] + "-postgres-1")
+        assert args[3:] == ("psql", "-X", "-At", "-v", "ON_ERROR_STOP=1", "-U",
+                             "rcat_nonpayment_dba", "-d", "rcat_pos_nonpayment")
+        return subprocess.check_output(["docker", "--host", "unix:///var/run/docker.sock",
+          "--config", config, "exec", "-i", target, *args[3:]], input=command_input,
+          stderr=subprocess.DEVNULL, timeout=10)
+l["Local"].verify_database(CiOnly(), pins)
+print("CI_DATABASE_PROOFS=PASS")
+`, root, pgId, temp], { encoding: "utf8", timeout: 40000, env: { PATH: process.env.PATH, HOME: temp } });
+    assert.equal(verify.status, 0, "actual launcher DB proof failed on the real bootstrap");
+    assert.equal(verify.stdout.trim(), "CI_DATABASE_PROOFS=PASS");
+
+    // Real login credentials and membership must work with non-inherited roles.
+    for (const [role, assigned, secretKey] of [
+      ["rcat_nonpayment_auth", "rcat_auth", secrets[0]],
+      ["rcat_nonpayment_tenant", "rcat_app", secrets[1]],
+    ]) {
+      const result = check(["exec", "-e", "PGPASSWORD=" + values[secretKey], pgId,
+        "psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1",
+        "-U", role, "-d", "rcat_pos_nonpayment", "-c", "SET ROLE " + assigned + "; SELECT current_user;"],
+        "CI restricted login/SET ROLE failed");
+      assert.equal(result, assigned);
+    }
+  } finally {
+    // Never remove anything except the exact resources created in this test.
+    for (const id of durable.reverse()) check(["rm", "--force", id], "CI exact container cleanup failed");
+    if (ownNetwork) check(["network", "rm", network], "CI exact network cleanup failed");
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
 const pythonProbe = `
 import json, runpy, sys
 scope = runpy.run_path(sys.argv[1])
