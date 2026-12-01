@@ -42,8 +42,7 @@ bash /workspace/scripts/db/migrate.sh >/dev/null 2>&1 ||
 
 # PostgreSQL formats credentials as literals; never interpolate SQL from a
 # caller path or issue. Do not print SQL/driver output that might contain them.
-psql -X -v ON_ERROR_STOP=1 --single-transaction -f - >/dev/null 2>&1 <<'SQL' ||
-  fail 'synthetic initialization failed; stop for operator review'
+psql -X -v ON_ERROR_STOP=1 --single-transaction -f - >/dev/null 2>&1 <<'SQL' || fail 'synthetic initialization failed; stop for operator review'
 \getenv auth_password RCAT_NONPAYMENT_AUTH_PASSWORD
 \getenv tenant_password RCAT_NONPAYMENT_TENANT_PASSWORD
 SELECT format('CREATE ROLE rcat_nonpayment_auth LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L', :'auth_password')
