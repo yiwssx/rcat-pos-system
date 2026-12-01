@@ -65,6 +65,24 @@ export class MerchantOrderApi {
     );
   }
 
+  setReceiverActivation(
+    tenantId: string,
+    storeId: string,
+    enabled: boolean,
+    expectedRevision: number,
+  ): Promise<PromptPayReceiverSettings> {
+    return firstValueFrom(
+      this.http.patch<PromptPayReceiverSettings>(
+        scopePath(tenantId, storeId) + "/payments/receiver/activation",
+        { enabled, expectedRevision },
+        {
+          headers: { "X-CSRF-Token": this.csrfToken() },
+          withCredentials: true,
+        },
+      ),
+    );
+  }
+
   stores(): Promise<{ stores: MerchantStore[] }> {
     return firstValueFrom(
       this.http.get<{ stores: MerchantStore[] }>("/api/auth/merchant-stores", {
@@ -206,6 +224,57 @@ export class MerchantOrderApi {
     );
   }
 
+  issuePaymentRecovery(
+    tenantId: string,
+    storeId: string,
+    orderId: string,
+    expectedState: "not_requested" | "awaiting_payment",
+    expectedAmountSatang: number,
+  ): Promise<{
+    orderId: string;
+    displayNumber: string;
+    claimToken: string;
+    claimExpiresAt: string;
+  }> {
+    return firstValueFrom(
+      this.http.post<{
+        orderId: string;
+        displayNumber: string;
+        claimToken: string;
+        claimExpiresAt: string;
+      }>(
+        scopePath(tenantId, storeId) +
+          "/orders/" +
+          encodeURIComponent(orderId) +
+          "/payment-recovery",
+        { expectedState, expectedAmountSatang, reviewed: true },
+        {
+          headers: { "X-CSRF-Token": this.csrfToken() },
+          withCredentials: true,
+        },
+      ),
+    );
+  }
+
+  revokePaymentRecovery(
+    tenantId: string,
+    storeId: string,
+    orderId: string,
+  ): Promise<unknown> {
+    return firstValueFrom(
+      this.http.delete(
+        scopePath(tenantId, storeId) +
+          "/orders/" +
+          encodeURIComponent(orderId) +
+          "/payment-recovery",
+        {
+          headers: { "X-CSRF-Token": this.csrfToken() },
+          withCredentials: true,
+        },
+      ),
+    );
+  }
+
   paymentReviewQueue(
     tenantId: string,
     storeId: string,
@@ -280,6 +349,7 @@ export interface PaymentSlipReview {
   revision: number;
   submittedAt: string;
   state: "submitted";
+  imageAvailable?: boolean;
 }
 
 export interface PromptPayReceiverSettings {
@@ -289,6 +359,9 @@ export interface PromptPayReceiverSettings {
   maskedReceiver?: string;
   revision: number;
   changed?: boolean;
+  activationApproved?: boolean;
+  activationAvailable?: boolean;
+  retentionReady?: boolean;
 }
 
 export interface OperationalBill {

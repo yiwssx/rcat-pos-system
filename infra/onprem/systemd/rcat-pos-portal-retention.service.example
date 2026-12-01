@@ -1,0 +1,21 @@
+# UNINSTALLED — restricted pilot only; explicit operator installation.
+[Unit]
+Description=RCAT POS bounded restricted-pilot retention
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/usr/bin/python3 -I /usr/local/lib/rcat-pos/portal-retention.py --apply
+TimeoutStartSec=45min
+Nice=10
+NoNewPrivileges=true
+PrivateTmp=true
+StandardInput=null
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=rcat-pos-portal-retention

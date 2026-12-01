@@ -3,6 +3,10 @@ name: On-prem staging container packaging
 on:
   workflow_dispatch:
     inputs:
+      target:
+        description: Exact isolated Nonpayment Staging target (autonomous pilot only)
+        required: false
+        type: string
       expected_sha:
         description: Exact main SHA (autonomous pilot only)
         required: false
@@ -27,6 +31,8 @@ on:
       - 'infra/onprem/**'
       - 'scripts/ops/onprem-*'
       - 'tests/ops/onprem-*'
+      - 'scripts/ops/hda08-publisher-guard.py'
+      - 'tests/ops/test_hda08_publisher_guard.py'
       - 'apps/**'
       - '.node-version'
       - 'angular.json'
@@ -54,6 +60,8 @@ on:
       - 'infra/onprem/**'
       - 'scripts/ops/onprem-*'
       - 'tests/ops/onprem-*'
+      - 'scripts/ops/hda08-publisher-guard.py'
+      - 'tests/ops/test_hda08_publisher_guard.py'
       - 'apps/**'
       - 'libs/**'
       - 'package.json'
@@ -80,6 +88,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Test fixed Nonpayment publisher guard
+        run: python3 -m unittest discover -s tests/ops -p test_hda08_publisher_guard.py
       - name: Determine whether image contents changed
         id: impact
         env:
@@ -148,11 +158,12 @@ jobs:
 
   signed-release:
     name: Manually sign four Staging OCI image digests (never deploy)
-    # Default-disabled until a separate owner activation sets both repository variables.
+    # Default-disabled; one separately approved SHA/request/expiry and distinct publisher.
     if: >-
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
-      ((github.actor == 'yiwssx' && inputs.expected_sha == '' && inputs.request_digest == '') ||
+      ((github.actor == 'yiwssx' && inputs.target == '' && inputs.expected_sha == '' && inputs.request_digest == '') ||
        (vars.RCAT_POS_HDA08_ENABLED == 'true' && vars.RCAT_POS_HDA08_PUBLISHER_ID != '' &&
+        inputs.target == 'rcat-pos-nonpayment-stage' &&
         github.actor_id == vars.RCAT_POS_HDA08_PUBLISHER_ID && github.actor != 'yiwssx'))
     runs-on: ubuntu-24.04
     timeout-minutes: 50
@@ -193,19 +204,24 @@ jobs:
           HDA_PUBLISHER_ID: ${{ vars.RCAT_POS_HDA08_PUBLISHER_ID }}
           HDA_EXPECTED_SHA: ${{ inputs.expected_sha }}
           HDA_REQUEST_DIGEST: ${{ inputs.request_digest }}
+          HDA_TARGET: ${{ inputs.target }}
+          HDA_APPROVED_SHA: ${{ vars.RCAT_POS_HDA08_APPROVED_SHA }}
+          HDA_APPROVED_REQUEST_DIGEST: ${{ vars.RCAT_POS_HDA08_APPROVED_REQUEST_DIGEST }}
+          HDA_POLICY_ISSUED_AT: ${{ vars.RCAT_POS_HDA08_ISSUED_AT }}
+          HDA_POLICY_EXPIRES_AT: ${{ vars.RCAT_POS_HDA08_EXPIRES_AT }}
         run: |
           set -euo pipefail
           gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/onprem-staging.yml/runs?head_sha=${GITHUB_SHA}&branch=main&event=workflow_dispatch&per_page=100" |
             python3 scripts/ops/hda08-publisher-guard.py guard
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Publish exact-SHA api image
         id: api
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: Dockerfile.staging
@@ -224,7 +240,7 @@ jobs:
           push-to-registry: true
       - name: Publish exact-SHA customer image
         id: customer
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: Dockerfile.staging
@@ -243,7 +259,7 @@ jobs:
           push-to-registry: true
       - name: Publish exact-SHA merchant image
         id: merchant
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: Dockerfile.staging
@@ -262,7 +278,7 @@ jobs:
           push-to-registry: true
       - name: Publish exact-SHA admin image
         id: admin
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: Dockerfile.staging
@@ -288,6 +304,11 @@ jobs:
           HDA_PUBLISHER_ID: ${{ vars.RCAT_POS_HDA08_PUBLISHER_ID }}
           HDA_EXPECTED_SHA: ${{ inputs.expected_sha }}
           HDA_REQUEST_DIGEST: ${{ inputs.request_digest }}
+          HDA_TARGET: ${{ inputs.target }}
+          HDA_APPROVED_SHA: ${{ vars.RCAT_POS_HDA08_APPROVED_SHA }}
+          HDA_APPROVED_REQUEST_DIGEST: ${{ vars.RCAT_POS_HDA08_APPROVED_REQUEST_DIGEST }}
+          HDA_POLICY_ISSUED_AT: ${{ vars.RCAT_POS_HDA08_ISSUED_AT }}
+          HDA_POLICY_EXPIRES_AT: ${{ vars.RCAT_POS_HDA08_EXPIRES_AT }}
           HDA_DIGEST_API: ${{ steps.api.outputs.digest }}
           HDA_DIGEST_CUSTOMER: ${{ steps.customer.outputs.digest }}
           HDA_DIGEST_MERCHANT: ${{ steps.merchant.outputs.digest }}

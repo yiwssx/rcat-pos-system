@@ -905,6 +905,160 @@ async function guestCatalogHttp(fixture) {
   }));
 }
 
+// Synthetic receipt view only. Keep existing payment flags OFF and intercept
+// the queue/image/decision within this isolated authenticated browser context.
+async function browserSlipReferenceSuggestion() {
+  const QRCode = require("qrcode");
+  const tlv = (tag, value) => tag + String(value.length).padStart(2, "0") + value;
+  const prefix = tlv("00", tlv("00", "000001") + tlv("01", "004") +
+    tlv("02", "E2E-SYNTHETIC-REF-01")) + "5102TH9104";
+  let crc = 0xffff;
+  for (const c of prefix) {
+    crc ^= c.charCodeAt(0) << 8;
+    for (let i = 0; i < 8; i++) {
+      crc = ((crc & 0x8000 ? (crc << 1) ^ 0x1021 : crc << 1) & 0xffff);
+    }
+  }
+  const qr = await QRCode.toBuffer(prefix + crc.toString(16).toUpperCase().padStart(4, "0"),
+    { width: 350, margin: 4 });
+  const wrongQr = await QRCode.toBuffer("https://example.invalid/not-a-slip", { width: 350 });
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    ignoreHTTPSErrors: true,
+    serviceWorkers: "block",
+  });
+  const page = await context.newPage();
+  const makeSlip = (number, amountSatang) => ({
+    slipId: randomUUID(), orderId: randomUUID(), displayNumber: String(number),
+    amountSatang, currency: "THB", revision: 1,
+    submittedAt: "2026-01-01T00:00:00.000Z", state: "submitted", imageAvailable: true,
+  });
+  const first = makeSlip(101, 2500);
+  const second = makeSlip(102, 3900);
+  let queue = [first, second];
+  const decisions = [];
+  const makeOrder = (item, status, paymentState) => ({
+    orderId: item.orderId, displayNumber: item.displayNumber, tableId: null,
+    visitId: null, amountSatang: item.amountSatang, currency: "THB",
+    status, paymentState, createdAt: item.submittedAt, updatedAt: item.submittedAt,
+    items: [],
+  });
+  // The first slip's Order is older than the newest inbox page. Its exact
+  // scoped lookup and its kitchen status must survive the confirmation.
+  const older = makeOrder(first, "served", "slip_submitted");
+  const current = [
+    makeOrder(second, "served", "slip_submitted"),
+    makeOrder(makeSlip(103, 5000), "served", "awaiting_payment"),
+    makeOrder(makeSlip(104, 1500), "submitted", "not_requested"),
+    makeOrder(makeSlip(105, 6000), "cancelled", "manual_confirmed"),
+  ];
+  const lookups = [];
+  const board = merchant + "/orders/" + tenant + "/" + store;
+  const base = merchant + orderScope + "/payments/slips";
+  const scopedRoute = (suffix) => (url) =>
+    url.origin === merchant && url.pathname === orderScope + suffix;
+  try {
+    await merchantLoginRequest(context);
+    await context.route(scopedRoute("/orders"), (route) => {
+      const cursor = new URL(route.request().url()).searchParams.get("cursor");
+      return route.fulfill({ json: cursor
+        ? { orders: [older], hasMore: false, nextCursor: null }
+        : { orders: current, hasMore: true, nextCursor: "synthetic-older" } });
+    });
+    await context.route(scopedRoute("/orders/lookup"), (route) => {
+      const ids = new URL(route.request().url()).searchParams.get("ids").split(",");
+      lookups.push(...ids);
+      return route.fulfill({ json: { orders: [older, ...current].filter((o) => ids.includes(o.orderId)) } });
+    });
+    await context.route(scopedRoute("/notifications"), (route) =>
+      route.fulfill({ json: { events: [], nextCursor: "0", acknowledgedCursor: "0", hasMore: false } }));
+    await context.route(scopedRoute("/notifications/stream"), (route) => route.abort());
+    await context.route(base, (route) => route.fulfill({ json: { items: queue } }));
+    await context.route(base + "/" + first.slipId + "/image", (route) =>
+      route.fulfill({ contentType: "image/png", body: qr }));
+    await context.route(base + "/" + second.slipId + "/image", (route) =>
+      route.fulfill({ contentType: "image/png", body: wrongQr }));
+    await context.route(base + "/*/decision", async (route) => {
+      decisions.push(route.request().postDataJSON());
+      queue = [second];
+      older.paymentState = "manual_confirmed";
+      await route.fulfill({ json: { slipId: first.slipId, paymentState: "manual_confirmed" } });
+    });
+    await page.goto(board + "?payment=slip_submitted");
+    const orderCard = (number) => page.getByRole("article", { name: "ออเดอร์ #" + number });
+    await orderCard(102).waitFor();
+    assert.ok(await orderCard(102).getByText("เสิร์ฟแล้ว", { exact: true }).isVisible());
+    assert.equal(await orderCard(103).count(), 0);
+    await orderCard(102).getByRole("link", { name: "ตรวจสลิปออเดอร์นี้" }).click();
+    await page.getByText("ไม่พบ QR สลิปที่อ่านได้", { exact: false }).waitFor();
+    assert.equal(await page.locator("#actual-amount").inputValue(), "39.00");
+    const firstButton = page.getByRole("button", { name: /Order #101/ });
+    const secondButton = page.getByRole("button", { name: /Order #102/ });
+    const confirm = page.getByRole("button", { name: "ตรวจเงินเข้าแล้ว · ยืนยันรับเงิน" });
+    await firstButton.click();
+    await page.waitForFunction(() => document.querySelector("#bank-ref")?.value === "E2E-SYNTHETIC-REF-01");
+    assert.equal(await page.locator("#actual-amount").inputValue(), "25.00");
+    assert.equal(decisions.length, 0, "Decoding QR must not confirm payment");
+    await secondButton.click();
+    await page.getByText("ไม่พบ QR สลิปที่อ่านได้", { exact: false }).waitFor();
+    assert.equal(await page.locator("#bank-ref").inputValue(), "");
+    assert.equal(await page.locator("#actual-amount").inputValue(), "39.00");
+    assert.ok(await confirm.isDisabled(), "Unknown QR cannot confirm without a bank reference");
+    await firstButton.click();
+    await page.waitForFunction(() => document.querySelector("#bank-ref")?.value === "E2E-SYNTHETIC-REF-01");
+    await page.locator("#actual-amount").fill("24.99");
+    assert.ok(await confirm.isDisabled(), "Mismatched actual amount must not confirm");
+    await page.locator("#actual-amount").fill("25.00");
+    assert.equal(decisions.length, 0);
+    await confirm.click();
+    await page.getByText("บันทึกการยืนยันรับเงินจริงโดยผู้ตรวจสอบแล้ว", { exact: false }).waitFor();
+    assert.deepEqual(decisions, [{
+      action: "confirm", expectedRevision: 1, bankReference: "E2E-SYNTHETIC-REF-01",
+      actualAmountSatang: 2500, bankChecked: true,
+    }]);
+    await page.getByRole("link", { name: "เปิดออเดอร์ #101" }).click();
+    await orderCard(101).waitFor();
+    assert.ok(lookups.includes(first.orderId), "Older linked Order must be resolved by scoped lookup");
+    assert.equal(await page.locator(".order-card").first().getAttribute("aria-label"), "ออเดอร์ #101");
+    assert.ok(await orderCard(101).getByText("เสิร์ฟแล้ว", { exact: true }).isVisible());
+    assert.ok(await orderCard(101).getByText("ร้านยืนยันรับเงินแล้ว (ตรวจด้วยตนเอง)", { exact: true }).isVisible());
+    await page.getByRole("button", { name: /ยืนยันรับเงินแล้ว/ }).click();
+    const refreshLookup = page.waitForResponse((response) =>
+      scopedRoute("/orders/lookup")(new URL(response.url())) &&
+      new URL(response.url()).searchParams.get("ids") === first.orderId);
+    await page.getByRole("button", { name: "รีเฟรชออเดอร์" }).click();
+    await refreshLookup;
+    await orderCard(101).waitFor();
+    await page.getByRole("button", { name: /โหลดออเดอร์เก่าเพิ่มอีก/ }).click();
+    await orderCard(101).waitFor();
+    await orderCard(105).waitFor();
+    assert.equal(await orderCard(102).count(), 0);
+    assert.equal(await orderCard(103).count(), 0);
+    await page.getByRole("button", { name: /กำลังดำเนินงาน/ }).click();
+    await orderCard(101).waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: /ส่งสลิปแล้ว · รอตรวจ/ }).click();
+    await orderCard(102).waitFor();
+    assert.equal(await orderCard(101).count(), 0);
+    await page.getByRole("button", { name: /รอชำระ \/ ส่งสลิปใหม่/ }).click();
+    await orderCard(103).waitFor();
+    assert.equal(await orderCard(102).count(), 0);
+    await page.getByRole("button", { name: /ยังไม่เปิดคำขอชำระ/ }).click();
+    await orderCard(104).waitFor();
+    assert.equal(await orderCard(103).count(), 0);
+    for (const width of [320, 390, 768, 1280]) {
+      await page.setViewportSize({ width, height: 844 });
+      const overflow = await page.getByRole("region", { name: "สถานะการชำระเงิน" })
+        .evaluate((el) => el.scrollWidth > el.clientWidth + 1);
+      assert.equal(overflow, false, "Payment filter overflows at " + width + "px");
+    }
+    assert.equal(decisions.length, 1, "All navigation and filters remain read-only");
+    console.log(JSON.stringify({ scenario: "Synthetic slip Mini-QR suggestion and explicit merchant decision", result: "PASS" }));
+    console.log(JSON.stringify({ scenario: "Payment filters across kitchen states, older Order lookup and slip-review navigation", result: "PASS" }));
+  } finally {
+    await context.close();
+  }
+}
+
 async function browserPwaOfflineRecovery() {
   // A separate authenticated Chromium context exercises the real SW, not
   // only the node:vm mock. Cached navigation must never show stale Orders.
@@ -1294,10 +1448,20 @@ async function serviceModeUi(fixture) {
     // Explicit counter tracking uses the existing non-money payment page.
     const quickCard = guest.locator("details div.rounded-lg", { hasText: "#" + next.displayNumber.padStart(3, "0") });
     await quickCard.getByRole("button", { name: "ติดตาม / ชำระเงิน" }).click();
-    await guest.getByRole("heading", { name: "ติดตามคำสั่งซื้อ" }).waitFor();
+    await guest.getByRole("heading", { name: "ออเดอร์ของฉัน" }).waitFor();
     await guest.getByText("ร้านยังไม่เปิดรับชำระเงินผ่านระบบนี้").waitFor();
     assert.equal(await guest.locator(".guest-payment-qr").count(), 0);
     assert.equal(new URL(guest.url()).hash, "");
+    // A second independently tracked Order is retained; switching must not
+    // change the displayed amount or request identity to the previous Order.
+    const prior = "#" + first.displayNumber.padStart(3, "0");
+    // Quick Orders may be explicitly tracked from their own list.
+    await guest.getByRole("link", { name: /กลับไปหน้าเมนู/ }).click();
+    await guest.locator("details div.rounded-lg", { hasText: prior })
+      .getByRole("button", { name: "ติดตาม / ชำระเงิน" }).click();
+    await guest.getByText("หมายเลขออเดอร์ " + prior, { exact: true }).waitFor();
+    await guest.getByRole("button", { name: new RegExp("ออเดอร์ #" + next.displayNumber.padStart(3, "0")) }).click();
+    await guest.getByText("หมายเลขออเดอร์ #" + next.displayNumber.padStart(3, "0"), { exact: true }).waitFor();
     await guest.getByRole("link", { name: /กลับไปหน้าเมนู/ }).click();
     await guest.getByText("ออเดอร์ของฉัน (2)", { exact: true }).waitFor();
     // Hybrid still permits the same permanent Table QR and operational Bill.
@@ -1321,7 +1485,7 @@ async function serviceModeUi(fixture) {
     await tableCart.getByRole("button", { name: /ยืนยันส่งคำสั่งซื้อ/ }).click();
     const tableResult = await tableResponse;
     assert.equal(tableResult.status(), 201, "Table checkout HTTP response");
-    await other.getByRole("heading", { name: "ติดตามคำสั่งซื้อ" }).waitFor();
+    await other.getByRole("heading", { name: "ออเดอร์ของฉัน" }).waitFor();
     const tableCapability = await other.evaluate(() =>
       JSON.parse(sessionStorage.getItem("rcat-pos:guest-order-tracking:v1") || "{}"));
     assert.match(tableCapability.trackingToken, /^[A-Za-z0-9_-]{43}$/);
@@ -1375,6 +1539,7 @@ async function main() {
 
   const fixture = await apiSetup();
   await browserFlow(fixture);
+  await browserSlipReferenceSuggestion();
   await browserPwaOfflineRecovery();
   await guestCatalogHttp(fixture);
   await httpLoad(fixture);

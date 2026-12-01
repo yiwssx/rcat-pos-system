@@ -12,6 +12,7 @@ import { ActivatedRoute, RouterLink } from "@angular/router";
 import { HlmBadge } from "@spartan-ng/helm/badge";
 import { HlmButton } from "@spartan-ng/helm/button";
 import { HlmCard } from "@spartan-ng/helm/card";
+import { HlmInput } from "@spartan-ng/helm/input";
 import { HlmLabel } from "@spartan-ng/helm/label";
 import { HlmNativeSelect } from "@spartan-ng/helm/native-select";
 import { HttpErrorResponse } from "@angular/common/http";
@@ -30,6 +31,10 @@ import {
   OrderHistory,
   OrderStatus,
   PAYMENT_STATUS_LABEL,
+  PAYMENT_FILTERS,
+  PaymentFilter,
+  matchesPaymentFilter,
+  parsePaymentFilter,
   orderActions,
   ROLE_LABEL,
   STATUS_LABEL,
@@ -77,6 +82,7 @@ function failureText(error: unknown): string {
     HlmButton,
     HlmCard,
     HlmLabel,
+    HlmInput,
     HlmNativeSelect,
   ],
   template: `
@@ -265,9 +271,60 @@ function failureText(error: unknown): string {
           </button>
         </div>
 
+        <section
+          class="grid min-w-0 gap-3 rounded-xl border border-border bg-card p-3 sm:p-4"
+          aria-labelledby="payment-filter-title"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 id="payment-filter-title" class="text-lg font-semibold">
+              สถานะการชำระเงิน
+            </h2>
+            @if (mayReviewPayment()) {
+              <a
+                hlmBtn
+                variant="outline"
+                class="min-h-11"
+                [routerLink]="[
+                  '/payments',
+                  store()!.tenantId,
+                  store()!.storeId,
+                ]"
+                >เปิดคิวตรวจสลิป</a
+              >
+            }
+          </div>
+          <div
+            class="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2"
+            role="group"
+            aria-label="กรองออเดอร์ตามการชำระเงิน"
+          >
+            @for (entry of paymentFilters; track entry.id) {
+              <button
+                hlmBtn
+                type="button"
+                class="grid min-h-16 min-w-0 justify-items-start gap-1 whitespace-normal text-left"
+                [variant]="
+                  paymentFilter() === entry.id ? 'selected' : 'outline'
+                "
+                [attr.aria-pressed]="paymentFilter() === entry.id"
+                (click)="setPaymentFilter(entry.id)"
+              >
+                <span class="whitespace-normal text-sm">{{ entry.label }}</span>
+                <strong class="text-xl font-semibold tabular-nums">{{
+                  paymentCounts()[entry.id]
+                }}</strong>
+              </button>
+            }
+          </div>
+          <p class="text-sm text-muted-foreground">
+            เลือกสถานะชำระเงินเพื่อดูออเดอร์ทุกสถานะงานครัว
+            รวมถึงเสิร์ฟแล้วหรือยกเลิก · นับจากออเดอร์ที่โหลดเท่านั้น
+          </p>
+        </section>
+
         <div class="my-4 flex flex-wrap items-center gap-3">
           <h2 class="mr-auto text-lg font-semibold">รายการออเดอร์</h2>
-          <label hlmLabel for="order-filter">กรองสถานะ</label>
+          <label hlmLabel for="order-filter">กรองสถานะงานครัว</label>
           <hlm-native-select
             class="block w-full sm:w-64"
             selectId="order-filter"
@@ -288,8 +345,11 @@ function failureText(error: unknown): string {
           class="my-3 text-sm leading-relaxed text-muted-foreground"
           role="status"
         >
-          กำลังแสดง {{ orders().length }} ออเดอร์ที่โหลด ·
-          สรุปด้านบนคำนวณจากรายการที่โหลดเท่านั้น
+          แสดง {{ visibleOrders().length }} จาก
+          {{ orders().length }} ออเดอร์ที่โหลด
+          @if (hasMoreOrders()) {
+            · ยังมีรายการเก่า กดโหลดเพิ่มด้านล่าง
+          }
         </p>
         <div
           class="flex flex-wrap items-center gap-2"
@@ -303,12 +363,21 @@ function failureText(error: unknown): string {
               class="min-h-11"
               [variant]="orderChannel() === channel.id ? 'default' : 'outline'"
               [attr.aria-pressed]="orderChannel() === channel.id"
-              (click)="orderChannel.set(channel.id)"
+              (click)="setOrderChannel(channel.id)"
             >
               {{ channel.label }}
             </button>
           }
         </div>
+        @if (focusedOrderId() && lastSynced() && !focusedOrderFound()) {
+          <p
+            role="status"
+            class="rounded-xl border border-border bg-muted/40 p-3 text-sm"
+          >
+            ไม่พบออเดอร์ที่เปิดจากหน้าตรวจสลิปในร้านนี้
+            กรุณารีเฟรชหรือตรวจสอบสิทธิ์
+          </p>
+        }
         @if (visibleOrders().length === 0) {
           <p
             class="my-4 rounded-xl border border-dashed border-border bg-card p-6 text-center text-sm leading-relaxed text-muted-foreground"
@@ -331,6 +400,11 @@ function failureText(error: unknown): string {
                 [class.ring-primary-line]="order.status === 'submitted'"
                 [attr.aria-label]="'ออเดอร์ ' + number(order.displayNumber)"
               >
+                @if (focusedOrderId() === order.orderId) {
+                  <p class="font-semibold text-sm text-foreground">
+                    ออเดอร์ที่เปิดจากหน้าตรวจสลิป
+                  </p>
+                }
                 <div
                   class="flex min-w-0 flex-wrap items-start justify-between gap-3"
                 >
@@ -437,15 +511,120 @@ function failureText(error: unknown): string {
                 <div
                   class="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3"
                 >
-                  <span class="text-sm text-muted-foreground">
-                    ยอดออเดอร์ ·
-                    {{ paymentStatusLabel[order.paymentState] }}
-                  </span>
-                  <strong
-                    class="whitespace-nowrap text-lg font-semibold tabular-nums"
-                    >{{ money(order.amountSatang) }} ฿</strong
-                  >
+                  <div class="grid min-w-0 gap-1">
+                    <span class="text-sm text-muted-foreground"
+                      >สถานะการชำระเงิน</span
+                    >
+                    <span
+                      hlmBadge
+                      variant="outline"
+                      class="w-fit max-w-full whitespace-normal"
+                      [class.bg-preparing]="
+                        order.paymentState === 'slip_submitted' ||
+                        order.paymentState === 'awaiting_payment'
+                      "
+                      [class.text-preparing-foreground]="
+                        order.paymentState === 'slip_submitted' ||
+                        order.paymentState === 'awaiting_payment'
+                      "
+                      [class.bg-served]="
+                        order.paymentState === 'manual_confirmed'
+                      "
+                      [class.text-served-foreground]="
+                        order.paymentState === 'manual_confirmed'
+                      "
+                      >{{ paymentStatusLabel[order.paymentState] }}</span
+                    >
+                  </div>
+                  <div class="grid justify-items-end gap-1">
+                    <span class="text-sm text-muted-foreground"
+                      >ยอดออเดอร์</span
+                    >
+                    <strong
+                      class="whitespace-nowrap text-lg font-semibold tabular-nums"
+                    >
+                      {{ money(order.amountSatang) }} ฿
+                    </strong>
+                  </div>
                 </div>
+                @if (
+                  order.paymentState === "slip_submitted" && mayReviewPayment()
+                ) {
+                  <a
+                    hlmBtn
+                    class="min-h-11 w-fit max-w-full whitespace-normal"
+                    [routerLink]="[
+                      '/payments',
+                      store()!.tenantId,
+                      store()!.storeId,
+                    ]"
+                    [queryParams]="{ order: order.orderId }"
+                    >ตรวจสลิปออเดอร์นี้</a
+                  >
+                }
+                @if (mayReviewPayment() && order.amountSatang > 0) {
+                  <details
+                    class="space-y-2 rounded-xl border border-border p-3"
+                  >
+                    <summary
+                      class="min-h-11 cursor-pointer rounded-lg py-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                    >
+                      ชำระย้อนหลัง / กู้คืนออเดอร์
+                    </summary>
+                    <p class="text-sm text-muted-foreground">
+                      ตรวจสอบยอดเงินและประวัติการรับเงินก่อนออกลิงก์เฉพาะออเดอร์
+                      ไม่ใช่การยืนยันรับเงิน
+                    </p>
+                    @if (mayIssueRecovery(order)) {
+                      <button
+                        hlmBtn
+                        variant="outline"
+                        type="button"
+                        class="min-h-11"
+                        [disabled]="!!recoveryBusy() || !connected()"
+                        (click)="issueRecovery(order)"
+                      >
+                        ออกลิงก์ชำระย้อนหลัง
+                      </button>
+                    }
+                    <button
+                      hlmBtn
+                      variant="outline"
+                      type="button"
+                      class="min-h-11"
+                      [disabled]="!!recoveryBusy() || !connected()"
+                      (click)="revokeRecovery(order)"
+                    >
+                      เพิกถอนลิงก์กู้คืน
+                    </button>
+                    @if (recoveryResult()?.orderId === order.orderId) {
+                      <p class="text-sm">
+                        ส่งให้ลูกค้าที่เป็นเจ้าของออเดอร์นี้เท่านั้น ·
+                        ใช้ครั้งเดียวภายใน 30 นาที
+                      </p>
+                      <input
+                        hlmInput
+                        readonly
+                        aria-label="ลิงก์ชำระย้อนหลัง"
+                        class="w-full"
+                        [value]="recoveryResult()!.link"
+                      />
+                      <button
+                        hlmBtn
+                        type="button"
+                        class="min-h-11"
+                        (click)="copyRecovery(order.orderId)"
+                      >
+                        คัดลอกลิงก์
+                      </button>
+                    }
+                    @if (recoveryNotice()?.orderId === order.orderId) {
+                      <p role="status" class="text-sm">
+                        {{ recoveryNotice()!.message }}
+                      </p>
+                    }
+                  </details>
+                }
                 @if (order.tableId && order.visitId && mayCloseBill()) {
                   <button
                     hlmBtn
@@ -680,6 +859,7 @@ export class MerchantOrderBoardPage implements OnInit, OnDestroy {
   private inFlight = false;
   private tenantId = "";
   private storeId = "";
+  private linkedOrderId: string | null = null;
 
   readonly store = signal<MerchantStore | null>(null);
   readonly orders = signal<MerchantOrder[]>([]);
@@ -703,6 +883,152 @@ export class MerchantOrderBoardPage implements OnInit, OnDestroy {
     "connecting" | "streaming" | "polling" | "paused" | "blocked"
   >("polling");
   readonly filter = signal("active");
+  readonly paymentFilter = signal<PaymentFilter>("all");
+  readonly paymentFilters = PAYMENT_FILTERS;
+  readonly focusedOrderId = signal<string | null>(null);
+  readonly focusedOrderFound = computed(() =>
+    this.orders().some((order) => order.orderId === this.focusedOrderId()),
+  );
+  readonly paymentCounts = computed(() => {
+    const counts: Record<PaymentFilter, number> = {
+      all: this.orders().length,
+      not_requested: 0,
+      awaiting_payment: 0,
+      slip_submitted: 0,
+      manual_confirmed: 0,
+    };
+    for (const order of this.orders()) counts[order.paymentState] += 1;
+    return counts;
+  });
+  readonly mayReviewPayment = computed(() => {
+    const role = this.store()?.role;
+    return role === "owner" || role === "manager";
+  });
+  readonly recoveryBusy = signal<string | null>(null);
+  readonly recoveryResult = signal<{ orderId: string; link: string } | null>(
+    null,
+  );
+  readonly recoveryNotice = signal<{ orderId: string; message: string } | null>(
+    null,
+  );
+
+  mayIssueRecovery(order: MerchantOrder): boolean {
+    return (
+      this.mayReviewPayment() &&
+      order.status !== "cancelled" &&
+      order.amountSatang > 0 &&
+      (order.paymentState === "not_requested" ||
+        order.paymentState === "awaiting_payment")
+    );
+  }
+
+  async issueRecovery(order: MerchantOrder): Promise<void> {
+    const store = this.store();
+    const state = order.paymentState;
+    if (
+      !store ||
+      !this.win ||
+      !this.mayIssueRecovery(order) ||
+      this.recoveryBusy() ||
+      !this.connected() ||
+      (state !== "not_requested" && state !== "awaiting_payment")
+    )
+      return;
+    const warning =
+      state === "not_requested"
+        ? "ยืนยันว่าตรวจสอบแล้ว ออเดอร์นี้ยังไม่ได้รับเงินสด เงินโอน หรือจากช่องทางอื่น? การออกลิงก์ไม่ใช่การยืนยันรับเงิน"
+        : "ยืนยันว่ากำลังออกลิงก์ให้เจ้าของออเดอร์? หากโอนแล้วให้ส่งสลิปเดิม ห้ามโอนซ้ำ";
+    if (!this.win.confirm(warning + " ลิงก์กู้คืนเก่าจะใช้ไม่ได้")) return;
+    this.recoveryResult.set(null);
+    this.recoveryNotice.set(null);
+    this.recoveryBusy.set(order.orderId);
+    try {
+      const result = await this.api.issuePaymentRecovery(
+        store.tenantId,
+        store.storeId,
+        order.orderId,
+        state,
+        order.amountSatang,
+      );
+      if (this.disposed || this.store() !== store || !this.mayReviewPayment())
+        return;
+      if (
+        result.orderId !== order.orderId ||
+        !/^[A-Za-z0-9_-]{43}$/.test(result.claimToken)
+      )
+        throw new Error("ไม่สามารถแสดงลิงก์ได้");
+      const url = new URL("/order/recover", this.win.location.origin);
+      url.hash = result.orderId + "." + result.claimToken;
+      this.recoveryResult.set({ orderId: order.orderId, link: url.toString() });
+    } catch (error) {
+      if (!this.disposed && this.store() === store)
+        this.recoveryNotice.set({
+          orderId: order.orderId,
+          message:
+            error instanceof HttpErrorResponse && error.status === 409
+              ? "สถานะออเดอร์หรือช่องทางชำระเงินเปลี่ยนไป ตรวจสอบบัญชีรับเงินและออเดอร์อีกครั้ง"
+              : failureText(error),
+        });
+    } finally {
+      if (!this.disposed) this.recoveryBusy.set(null);
+    }
+  }
+
+  async revokeRecovery(order: MerchantOrder): Promise<void> {
+    const store = this.store();
+    if (
+      !store ||
+      !this.mayReviewPayment() ||
+      this.recoveryBusy() ||
+      !this.connected() ||
+      !this.win?.confirm(
+        "เพิกถอนลิงก์กู้คืนและสิทธิ์ที่เปิดด้วยลิงก์นี้? รหัสติดตามเดิมของลูกค้ายังใช้งานได้",
+      )
+    )
+      return;
+    this.recoveryBusy.set(order.orderId);
+    this.recoveryNotice.set(null);
+    try {
+      await this.api.revokePaymentRecovery(
+        store.tenantId,
+        store.storeId,
+        order.orderId,
+      );
+      if (this.disposed || this.store() !== store) return;
+      if (this.recoveryResult()?.orderId === order.orderId)
+        this.recoveryResult.set(null);
+      this.recoveryNotice.set({
+        orderId: order.orderId,
+        message: "เพิกถอนลิงก์กู้คืนแล้ว",
+      });
+    } catch (error) {
+      if (!this.disposed && this.store() === store)
+        this.recoveryNotice.set({
+          orderId: order.orderId,
+          message: failureText(error),
+        });
+    } finally {
+      if (!this.disposed) this.recoveryBusy.set(null);
+    }
+  }
+
+  async copyRecovery(orderId: string): Promise<void> {
+    const result = this.recoveryResult();
+    if (!result || result.orderId !== orderId || !this.mayReviewPayment())
+      return;
+    try {
+      if (!this.win?.navigator.clipboard)
+        throw new Error("Clipboard unavailable");
+      await this.win.navigator.clipboard.writeText(result.link);
+      this.recoveryNotice.set({ orderId, message: "คัดลอกลิงก์แล้ว" });
+    } catch {
+      this.recoveryNotice.set({
+        orderId,
+        message: "กรุณาเลือกข้อความลิงก์แล้วคัดลอกด้วยตนเอง",
+      });
+    }
+  }
+
   readonly channels = [
     { id: "all", label: "ทุกช่องทาง" },
     { id: "table", label: "โต๊ะ" },
@@ -718,7 +1044,22 @@ export class MerchantOrderBoardPage implements OnInit, OnDestroy {
   });
 
   setQueueFilter(value: string): void {
+    this.focusedOrderId.set(null);
     this.filter.set(value);
+  }
+
+  setOrderChannel(value: string): void {
+    this.focusedOrderId.set(null);
+    this.orderChannel.set(value);
+  }
+
+  setPaymentFilter(value: PaymentFilter): void {
+    this.focusedOrderId.set(null);
+    this.paymentFilter.set(value);
+    // Selecting a payment bucket must not silently exclude served Orders or
+    // another ordering channel. Kitchen/channel filters remain available.
+    this.filter.set("all");
+    this.orderChannel.set("all");
   }
   readonly history = signal<OrderHistory | null>(null);
   readonly selectedHistoryId = signal<string | null>(null);
@@ -730,7 +1071,8 @@ export class MerchantOrderBoardPage implements OnInit, OnDestroy {
 
   readonly visibleOrders = computed(() => {
     const filter = this.filter();
-    return this.orders()
+    const matching = this.orders()
+      .filter((order) => matchesPaymentFilter(order, this.paymentFilter()))
       .filter((order) =>
         this.orderChannel() === "table"
           ? !!order.tableId
@@ -747,6 +1089,15 @@ export class MerchantOrderBoardPage implements OnInit, OnDestroy {
               ? order.status !== "served" && order.status !== "cancelled"
               : order.status === filter,
       );
+    const focused = matching.find(
+      (order) => order.orderId === this.focusedOrderId(),
+    );
+    return focused
+      ? [
+          focused,
+          ...matching.filter((order) => order.orderId !== focused.orderId),
+        ]
+      : matching;
   });
   readonly pendingCount = computed(
     () => this.orders().filter((o) => o.status === "submitted").length,
@@ -764,6 +1115,21 @@ export class MerchantOrderBoardPage implements OnInit, OnDestroy {
   ngOnInit(): void {
     this.tenantId = this.route.snapshot.paramMap.get("tenantId") ?? "";
     this.storeId = this.route.snapshot.paramMap.get("storeId") ?? "";
+    const payment = parsePaymentFilter(
+      this.route.snapshot.queryParamMap.get("payment"),
+    );
+    const orderId = this.route.snapshot.queryParamMap.get("order");
+    if (payment !== "all") this.setPaymentFilter(payment);
+    if (
+      orderId &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        orderId,
+      )
+    ) {
+      this.setPaymentFilter("all");
+      this.linkedOrderId = orderId.toLowerCase();
+      this.focusedOrderId.set(this.linkedOrderId);
+    }
     this.connected.set(this.win?.navigator.onLine ?? true);
     this.win?.addEventListener("online", this.resume);
     this.win?.addEventListener("offline", this.goOffline);
@@ -789,6 +1155,7 @@ export class MerchantOrderBoardPage implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.disposed = true;
+    this.recoveryResult.set(null);
     if (this.interval) clearInterval(this.interval);
     if (this.streamRefresh) clearTimeout(this.streamRefresh);
     this.closeStream();
@@ -895,6 +1262,8 @@ export class MerchantOrderBoardPage implements OnInit, OnDestroy {
     this.bill.set(null);
     this.billOrderId.set(null);
     this.store.set(null);
+    this.recoveryResult.set(null);
+    this.recoveryNotice.set(null);
     this.error.set("สิทธิ์ร้านหรือเซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่");
   }
 
@@ -975,6 +1344,22 @@ export class MerchantOrderBoardPage implements OnInit, OnDestroy {
         this.tenantId,
         this.storeId,
         missing,
+      );
+      orders = appendOrderPage(orders, resolved.orders);
+    }
+    // The receipt may have been submitted long after creation. Resolve the
+    // linked Order beyond the loaded pages, even after changing filters.
+    // Keep this separate from event coverage/acknowledgement and its 50-ID cap.
+    const linked = this.linkedOrderId;
+    if (
+      !this.disposed &&
+      linked &&
+      !orders.some((order) => order.orderId === linked)
+    ) {
+      const resolved = await this.api.lookupOrders(
+        this.tenantId,
+        this.storeId,
+        [linked],
       );
       orders = appendOrderPage(orders, resolved.orders);
     }

@@ -1,0 +1,25 @@
+# UNINSTALLED — separate notification identity; no application privileges.
+[Unit]
+Description=RCAT POS maintenance GitHub notifications
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+Environment=PATH=/usr/bin:/bin
+StateDirectory=rcat-pos-portal-notifications
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 -I /usr/local/lib/rcat-pos/portal-notifications.py --run
+TimeoutStartSec=4min
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+StandardInput=null
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=rcat-pos-portal-notifications

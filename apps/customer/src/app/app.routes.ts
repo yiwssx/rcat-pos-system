@@ -21,6 +21,12 @@ export const routes: Routes = [
       import("./guest-track.page").then((m) => m.GuestTrackPage),
   },
   {
+    path: "order/recover",
+    pathMatch: "full",
+    loadComponent: () =>
+      import("./guest-recovery.page").then((m) => m.GuestRecoveryPage),
+  },
+  {
     path: "status",
     loadComponent: () => import("./status.page").then((m) => m.StatusPage),
   },
@@ -112,6 +118,15 @@ export const routes: Routes = [
     loadComponent: () =>
       import("../../../merchant/src/app/inventory.page").then(
         (m) => m.InventoryPage,
+      ),
+  },
+  {
+    path: "platform/payments",
+    canActivate: [portalAccess],
+    data: { permission: "platform" },
+    loadComponent: () =>
+      import("./platform-payment-approval.page").then(
+        (m) => m.PlatformPaymentApprovalPage,
       ),
   },
   {

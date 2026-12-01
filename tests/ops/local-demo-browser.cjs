@@ -251,6 +251,58 @@ async function auditReachable(page,name,locator){
   assert.ok(report.reachable&&report.inViewport,'Sticky region obscures '+name);
 }
 
+// Transport-only probes: no tracking bearer, valid slip, real order access
+// or enabled payment flags. The slip service's 404 proves Nginx forwarded
+// the complete request through the raw PNG parser.
+async function assertSlipTransport(base) {
+  const slipUrl = base + '/api/guest/orders/00000000-0000-4000-8000-000000000000/payment-slip';
+  const put = (url, size) => fetch(url, {
+    method: 'PUT',
+    headers: { Origin: customer, 'Content-Type': 'image/png' },
+    body: Buffer.alloc(size),
+    signal: AbortSignal.timeout(15000),
+  });
+  for (const size of [256 * 1024 + 1, 512 * 1024]) {
+    const response = await put(slipUrl, size);
+    assert.equal(response.status, 404, 'Slip transport must admit ' + size + ' bytes without granting access');
+    assert.equal((await response.json()).message, 'Payment evidence unavailable');
+  }
+  const over = await put(slipUrl, 512 * 1024 + 1);
+  assert.equal(over.status, 413, 'Oversized slip must be rejected');
+  await over.arrayBuffer();
+  const unrelated = await put(base + '/api/health', 256 * 1024 + 1);
+  assert.equal(unrelated.status, 413, 'Unrelated API body limit must remain 256 KiB');
+  await unrelated.arrayBuffer();
+}
+
+async function assertStagingSlipTransport() {
+  const docker = (...args) => execFileSync('docker', ['--host=unix:///var/run/docker.sock', ...args], {
+    encoding: 'utf8', timeout: 30000,
+  }).trim();
+  // Only a disposable proxy on the CI Compose network, with a random
+  // loopback port. No real Staging host, flags, or data are involved.
+  const id = docker('run', '-d', '--network', 'rcat-pos-local_app_private',
+    '-p', '127.0.0.1::8080', 'rcat-pos-customer:staging-ci');
+  try {
+    const address = docker('port', id, '8080/tcp');
+    assert.match(address, /^127\.0\.0\.1:\d+$/);
+    const base = 'http://' + address;
+    let ready = false;
+    for (let i = 0; i < 30 && !ready; i++) {
+      try {
+        const response = await fetch(base + '/api/health', { signal: AbortSignal.timeout(1000) });
+        ready = response.ok;
+        await response.arrayBuffer();
+      } catch {}
+      if (!ready) await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    assert.ok(ready, 'Disposable Staging Nginx image must reach the isolated API');
+    await assertSlipTransport(base);
+  } finally {
+    docker('rm', '-f', id);
+  }
+}
+
 async function main() {
   const browser = await chromium.launch({ headless: true, args: ['--ignore-certificate-errors', '--host-resolver-rules=MAP localhost 127.0.0.1'] });
   try {
@@ -480,6 +532,11 @@ async function main() {
       const ready = await fetch(origin + '/api/ready');
       assert.equal(ready.status, 200);
     }
+    // Verify both the Local TLS override and the actual Staging image's
+    // baked-in HTTP Nginx config against the same isolated API.
+    await assertSlipTransport(customer);
+    await assertStagingSlipTransport();
+
     const denied = await context.request.post(merchant + `/api/tenants/${tenant}/stores/${store}/tables/70000000-0000-4000-8000-000000000005/issue-code`, {
       headers: { Origin: merchant }, data: {},
     });
@@ -685,9 +742,23 @@ async function main() {
     await staticPage.getByRole('heading', { name: 'รอบการสั่งเดิมสิ้นสุดแล้ว' }).waitFor();
     assert.equal(reconnectOpens, 0, 'Reload must not silently redeem a new grant');
     await staticPage.screenshot({ path: '/tmp/rcat-portal-guest-qr-reconnect-phone.png', fullPage: true });
+    await staticPage.route('**/api/guest/ordering-table/open', route => {
+      reconnectOpens += 1;
+      return route.fulfill({ status: 409, contentType: 'application/json',
+        body: '{"message":"BILL_CLOSURE_REQUIRED"}' });
+    }, { times: 1 });
     await staticPage.getByRole('button', { name: 'ยืนยันเริ่มรอบการสั่งใหม่' }).click();
+    await staticPage.getByRole('heading', { name: 'โต๊ะยังมีบิลรอบก่อน' }).waitFor();
+    assert.equal(await staticPage.getByText(/คำสั่งซื้อถูกเปลี่ยนระหว่างส่ง/).count(), 0,
+      'Blocked QR must not report a changed cart');
+    assert.equal(await staticPage.locator('.guest-product').count(), 0);
+    assert.equal(await staticPage.locator('.guest-cart-shortcut').count(), 0);
+    await staticPage.reload();
+    await staticPage.getByRole('heading', { name: 'โต๊ะยังมีบิลรอบก่อน' }).waitFor();
+    assert.equal(reconnectOpens, 1, 'Reload must not redeem a new grant while Bill closure is required');
+    await staticPage.getByRole('button', { name: 'ตรวจสอบอีกครั้ง' }).click();
     await staticPage.locator('.guest-product').first().waitFor();
-    assert.equal(reconnectOpens, 1, 'Exactly one explicit new-entry action');
+    assert.equal(reconnectOpens, 2, 'Exactly one explicit retry after Bill closure');
     assert.equal(await staticPage.locator('.guest-cart-shortcut').count(), 0,
       'Manual recovery must begin with an empty cart');
     await staticPage.setViewportSize({ width: 320, height: 780 });
@@ -816,8 +887,8 @@ async function main() {
     }
 
 
-    // Platform Admin visual coverage: isolated GET-only fixture, not real
-    // authentication or authorization evidence. No request reaches a write API.
+    // Platform Admin visual/interaction coverage: isolated synthetic fixture, not real
+    // authentication or authorization evidence. All mutation responses are mocked.
     const platform = await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:390,height:844}});
     try {
       const values = {
@@ -828,11 +899,33 @@ async function main() {
           {userId:'visual-merchant',email:'merchant-with-a-very-long-identifier-for-reflow-check@demo.invalid',role:'merchant',active:true},
           {userId:'visual-disabled',email:'disabled@demo.invalid',role:'merchant',active:false}
         ]},
-        '/api/platform/tenants': {tenants:[{tenantId:'visual-tenant',tenantName:'ร้านทดสอบสำหรับตรวจสอบการตัดบรรทัดภาษาไทย',storeCount:1}]}
+        '/api/platform/tenants': {tenants:[{tenantId:'visual-tenant',tenantName:'ร้านทดสอบสำหรับตรวจสอบการตัดบรรทัดภาษาไทย',storeCount:1}]},
+        '/api/platform/payments': {
+          canReview:true,isSuper:true,policyApproved:false,releaseReady:false,
+          admins:[{userId:'visual-admin-delegate',email:'reviewer@demo.invalid',allowed:false}],
+          items:[{tenantId:'visual-tenant',storeId:'visual-store',tenantName:'หน่วยงานทดสอบ',storeName:'ร้านอาหารสำหรับตรวจสอบการตัดบรรทัดภาษาไทย',receiverKind:'mobile',maskedReceiver:'****5678',revision:1,enabled:false,retentionReady:false,reviewStatus:'pending',reviewedBy:null,reviewedAt:null}]
+        }
       };
+      const writes=[];
+      let allowReview=false;
+      await platform.addCookies([{name:'__Host-rcat_csrf',value:'a'.repeat(43),url:admin+'/',secure:true,sameSite:'Strict'}]);
       await platform.route('**/api/**',route=>{
-        const request=route.request(),value=values[new URL(request.url()).pathname];
-        return request.method()==='GET'&&value?route.fulfill({json:value}):route.abort();
+        const request=route.request(),path=new URL(request.url()).pathname,value=values[path];
+        if(request.method()==='GET'&&value)return route.fulfill({json:value});
+        if(request.method()==='POST'&&path==='/api/platform/payments/receivers/visual-tenant/visual-store/review'){
+          const body=request.postDataJSON();
+          writes.push(body);
+          if(!allowReview)return route.fulfill({status:403,json:{message:'Independent payment approval required'}});
+          Object.assign(values['/api/platform/payments'].items[0],{reviewStatus:'approved',retentionReady:true,reviewedAt:'2026-11-28T00:00:00Z',reviewedBy:'reviewer@demo.invalid'});
+          return route.fulfill({json:{changed:true}});
+        }
+        if(request.method()==='POST'&&path==='/api/platform/payments/policy'){
+          const body=request.postDataJSON();
+          writes.push(body);
+          values['/api/platform/payments'].policyApproved=body.approved;
+          return route.fulfill({json:{changed:true}});
+        }
+        return route.abort();
       });
       const platformPage=await platform.newPage();
       await platformPage.goto(admin+'/platform');
@@ -850,6 +943,65 @@ async function main() {
       await platformPage.setViewportSize({width:320,height:844});
       await auditVisual(platformPage,'platform-admin-expanded-mobile');
       await auditReachable(platformPage,'platform-admin-editor-submit',platformPage.getByRole('button',{name:'เพิ่ม / ปรับสิทธิ์บัญชี'}));
+      // Simplified approval page: masked synthetic queue and intercepted writes only.
+      await platformPage.goto(admin+'/platform/payments');
+      await platformPage.getByRole('heading',{name:'อนุมัติบัญชีรับเงิน',exact:true}).waitFor();
+      await platformPage.getByText('****5678',{exact:false}).waitFor();
+      assert.equal(await platformPage.getByRole('button',{name:'อนุมัติ',exact:true}).isDisabled(),true);
+      await auditWidths(platformPage,'platform-payment-approval-locked');
+      values['/api/platform/payments'].releaseReady=true;
+      await platformPage.getByRole('button',{name:'รีเฟรชรายการ',exact:true}).click();
+      await platformPage.getByRole('button',{name:'เปิดการอนุมัติ',exact:true}).click();
+      const policyPanel=platformPage.locator('section[aria-label="นโยบายการอนุมัติ"]');
+      assert.equal(await policyPanel.locator('input').count(),0,'Policy references are generated automatically');
+      await policyPanel.getByRole('button',{name:'ยืนยัน',exact:true}).click();
+      await platformPage.getByText('เปิดอนุมัติบัญชีใหม่แล้ว',{exact:true}).waitFor();
+      assert.equal(writes.length,1);
+      assert.equal(writes[0].approved,true);
+      assert.match(writes[0].approvalRef,/^G6-web-[0-9a-f-]{36}$/);
+      await platformPage.getByRole('button',{name:'อนุมัติ',exact:true}).click();
+      const verified=platformPage.locator('#payment-verified-id');
+      await verified.waitFor();
+      assert.equal(await verified.inputValue(),'');
+      assert.equal(await verified.getAttribute('type'),'password');
+      await auditWidths(platformPage,'platform-payment-review-expanded');
+      await platformPage.getByRole('button',{name:'ยกเลิก',exact:true}).click();
+      // Angular schedules signal-driven template removal; wait for actual DOM detachment.
+      await verified.waitFor({state:'detached'});
+      assert.equal(await verified.count(),0);
+      await platformPage.getByRole('button',{name:'อนุมัติ',exact:true}).click();
+      await verified.waitFor();
+      const reviewForm=platformPage.locator('form:has(#payment-verified-id)');
+      assert.equal(await reviewForm.locator('input').count(),1,'Only independently verified PromptPay is entered');
+      await verified.fill('123');
+      await reviewForm.getByRole('button',{name:'ยืนยันอนุมัติบัญชี',exact:true}).click();
+      await reviewForm.getByRole('alert').filter({hasText:'กรอกเบอร์โทรศัพท์ 10 หลักให้ถูกต้อง'}).waitFor();
+      assert.equal(writes.length,1);
+      // Fake number reserved for synthetic API fixture; not a bank request.
+      await verified.fill('0800005678');
+      await reviewForm.getByRole('button',{name:'ยืนยันอนุมัติบัญชี',exact:true}).click();
+      await reviewForm.getByRole('alert').filter({hasText:/ผู้ตั้งค่าบัญชีห้ามอนุมัติเอง/}).waitFor();
+      assert.equal(await verified.inputValue(),'');
+      assert.equal(writes.length,2);
+      assert.equal(writes[1].verifiedReceiverId,'0800005678');
+      assert.equal(writes[1].expectedRevision,1);
+      assert.match(writes[1].approvalRef,/^G6-web-[0-9a-f-]{36}$/);
+      assert.notEqual(writes[1].approvalRef,writes[0].approvalRef);
+      allowReview=true;
+      await verified.fill('0800005678');
+      await reviewForm.getByRole('button',{name:'ยืนยันอนุมัติบัญชี',exact:true}).click();
+      await platformPage.getByText('อนุมัติบัญชีรับเงินสำเร็จ',{exact:true}).waitFor();
+      await platformPage.getByText('อนุมัติแล้ว',{exact:true}).waitFor();
+      assert.equal(writes.length,3);
+      assert.equal(await verified.count(),0);
+      values['/api/platform/payments'].canReview=false;
+      values['/api/platform/payments'].isSuper=false;
+      values['/api/platform/payments'].admins=[];
+      values['/api/platform/payments'].items=[];
+      await platformPage.getByRole('button',{name:'รีเฟรชรายการ',exact:true}).click();
+      await platformPage.getByText('กรุณาขอสิทธิ์อนุมัติบัญชีรับเงินจาก Super Admin').waitFor();
+      assert.equal(await platformPage.getByRole('button',{name:'อนุมัติ',exact:true}).count(),0);
+
     } finally {await platform.close();}
 
     // Repeat the actual one-command launcher; no duplicate fixtures/password reset.

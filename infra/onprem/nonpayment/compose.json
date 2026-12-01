@@ -1,0 +1,119 @@
+{
+  "name": "rcat-pos-nonpayment-stage",
+  "services": {
+    "postgres": {
+      "image": "postgres:16-alpine@${RCAT_NONPAYMENT_POSTGRES_DIGEST:?Verified pinned PostgreSQL digest required}",
+      "pull_policy": "never",
+      "restart": "no",
+      "environment": {
+        "POSTGRES_DB": "rcat_pos_nonpayment",
+        "POSTGRES_USER": "rcat_nonpayment_dba",
+        "POSTGRES_PASSWORD_FILE": "/run/secrets/nonpayment_dba"
+      },
+      "secrets": ["nonpayment_dba"],
+      "volumes": ["nonpayment_postgres_data:/var/lib/postgresql/data"],
+      "networks": ["database_private"],
+      "security_opt": ["no-new-privileges:true"],
+      "healthcheck": {
+        "test": ["CMD", "pg_isready", "-h", "127.0.0.1", "-p", "5432", "-U", "rcat_nonpayment_dba", "-d", "rcat_pos_nonpayment"],
+        "interval": "10s", "timeout": "5s", "retries": 12
+      }
+    },
+    "api": {
+      "image": "ghcr.io/yiwssx/rcat-pos-system-api@${RCAT_NONPAYMENT_API_DIGEST:?Verified signed API digest required}",
+      "pull_policy": "never",
+      "restart": "no",
+      "environment": {
+        "NODE_ENV": "production",
+        "PORT": "3000",
+        "RCAT_API_BIND_HOST": "0.0.0.0",
+        "ENABLE_DEVELOPMENT_AUTH": "false",
+        "RCAT_POS_PAYMENT_QR_RELEASE_APPROVED": "false",
+        "RCAT_POS_PAYMENT_SLIP_RELEASE_APPROVED": "false",
+        "RCAT_POS_PAYMENT_FINANCE_RELEASE_APPROVED": "false",
+        "AUTH_DATABASE_URL": "postgresql://rcat_nonpayment_auth:${RCAT_NONPAYMENT_AUTH_PASSWORD:?Independent auth secret required}@postgres:5432/rcat_pos_nonpayment",
+        "TENANT_DATABASE_URL": "postgresql://rcat_nonpayment_tenant:${RCAT_NONPAYMENT_TENANT_PASSWORD:?Independent tenant secret required}@postgres:5432/rcat_pos_nonpayment",
+        "AUTH_ALLOWED_ORIGINS": "https://pos-nonpayment.invalid",
+        "CORS_ORIGINS": "https://pos-nonpayment.invalid",
+        "GOOGLE_OAUTH_CLIENT_ID": "",
+        "GOOGLE_OAUTH_CLIENT_SECRET": "",
+        "GOOGLE_OAUTH_REDIRECT_URI": "",
+        "GUEST_TABLE_CODE_PEPPER": "${RCAT_NONPAYMENT_PEPPER:?Independent guest pepper required}",
+        "GUEST_ORDER_BASE_URL": "https://pos-nonpayment.invalid/order",
+        "GUEST_TRUSTED_PROXY_CIDRS": "",
+        "MAIL_PROVIDER": "",
+        "MAIL_FROM_EMAIL": "",
+        "RESEND_API_KEY": "",
+        "EMAIL_ACTION_BASE_URL": "",
+        "RCAT_POS_BACKUP_POLICY_APPROVED": "no",
+        "RCAT_POS_GUEST_RETENTION_APPROVED": "no"
+      },
+      "depends_on": {"postgres": {"condition": "service_healthy"}},
+      "networks": ["app_private", "database_private"],
+      "security_opt": ["no-new-privileges:true"],
+      "read_only": true,
+      "tmpfs": ["/tmp:rw,noexec,nosuid,size=64m"],
+      "healthcheck": {
+        "test": ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"],
+        "interval": "15s", "timeout": "5s", "retries": 6
+      }
+    },
+    "customer": {
+      "image": "ghcr.io/yiwssx/rcat-pos-system-customer@${RCAT_NONPAYMENT_CUSTOMER_DIGEST:?Verified signed Customer digest required}",
+      "pull_policy": "never",
+      "restart": "no",
+      "depends_on": {"api": {"condition": "service_healthy"}},
+      "ports": ["127.0.0.1:11990:8080"],
+      "networks": ["app_private", "customer_loopback"],
+      "security_opt": ["no-new-privileges:true"],
+      "read_only": true,
+      "tmpfs": ["/var/cache/nginx:rw,nosuid,size=32m", "/var/run:rw,nosuid,size=8m"],
+      "healthcheck": {
+        "test": ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/ready"],
+        "interval": "15s", "timeout": "5s", "retries": 6
+      }
+    },
+    "setup": {
+      "image": "postgres:16-bookworm@${RCAT_NONPAYMENT_SETUP_DIGEST:?Verified pinned setup image digest required}",
+      "pull_policy": "never",
+      "profiles": ["setup"],
+      "restart": "no",
+      "entrypoint": ["/bin/bash", "/workspace/infra/onprem/nonpayment/bootstrap.sh"],
+      "environment": {
+        "PGHOST": "postgres",
+        "PGPORT": "5432",
+        "PGDATABASE": "rcat_pos_nonpayment",
+        "PGUSER": "rcat_nonpayment_dba",
+        "RCAT_NONPAYMENT_AUTH_PASSWORD": "${RCAT_NONPAYMENT_AUTH_PASSWORD:?Independent auth secret required}",
+        "RCAT_NONPAYMENT_TENANT_PASSWORD": "${RCAT_NONPAYMENT_TENANT_PASSWORD:?Independent tenant secret required}"
+      },
+      "depends_on": {"postgres": {"condition": "service_healthy"}},
+      "secrets": ["nonpayment_dba"],
+      "volumes": [
+        "/opt/rcat-pos-nonpayment-stage/source/db/migrations:/workspace/db/migrations:ro",
+        "/opt/rcat-pos-nonpayment-stage/source/scripts/db/migrate.sh:/workspace/scripts/db/migrate.sh:ro",
+        "/opt/rcat-pos-nonpayment-stage/source/infra/onprem/nonpayment/bootstrap.sh:/workspace/infra/onprem/nonpayment/bootstrap.sh:ro"
+      ],
+      "networks": ["database_private"],
+      "security_opt": ["no-new-privileges:true"],
+      "read_only": true,
+      "tmpfs": ["/tmp:rw,noexec,nosuid,size=16m", "/var/lib/postgresql/data:ro,noexec,nosuid,nodev,size=1m"]
+    }
+  },
+  "secrets": {
+    "nonpayment_dba": {"file": "/etc/rcat-pos-nonpayment-stage/db-password"}
+  },
+  "networks": {
+    "app_private": {"name": "rcat-pos-nonpayment-stage_app_private", "internal": true},
+    "database_private": {"name": "rcat-pos-nonpayment-stage_database_private", "internal": true},
+    "customer_loopback": {
+      "name": "rcat-pos-nonpayment-stage_customer_loopback",
+      "driver": "bridge",
+      "internal": false,
+      "driver_opts": {"com.docker.network.bridge.host_binding_ipv4": "127.0.0.1"}
+    }
+  },
+  "volumes": {
+    "nonpayment_postgres_data": {"name": "rcat-pos-nonpayment-stage_postgres_data"}
+  }
+}

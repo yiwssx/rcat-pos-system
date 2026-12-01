@@ -225,3 +225,85 @@ test("opt-in maintenance container has DBA secret, runtime API does not", () => 
   const dockerfile = readFileSync(root + "/Dockerfile.staging", "utf8");
   assert.match(dockerfile, /g4-retention-maintenance\.mjs/);
 });
+
+
+test("portal 049-054 read-only migration ledger plan rejects drift and preserves payment locks", () => {
+  const planner = root + "/scripts/ops/portal-migration-plan.py";
+  const help = execute("python3", [planner, "--help"]);
+  assert.equal(help.status, 0, help.stderr);
+  assert.match(help.stdout, /Read-only Stage ledger report/);
+  const missing = execute("python3", [planner]);
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /exact reviewed source SHA required/);
+
+  // Unit-test only the pure validator: no Docker, real accounts, or database.
+  const fixture = [
+    "import runpy, sys",
+    "m = runpy.run_path(sys.argv[1])",
+    "inventory = m['inventory']",
+    "assess = m['assess']",
+    "Blocked = m['Blocked']",
+    "protected_nonpayment = m['protected_nonpayment']",
+    "from tempfile import TemporaryDirectory",
+    "import os",
+    "from pathlib import Path",
+    "files = inventory(Path(sys.argv[2]))",
+    "good = list(files.items())[:49]",
+    "assert assess(files, good)['pending'] == list(files)[49:]",
+    "assert assess(files, list(files.items()))['status'] == 'ALREADY_APPLIED'",
+    "def denied(rows):",
+    "    try: assess(files, rows)",
+    "    except Blocked: return",
+    "    raise AssertionError('unsafe ledger accepted')",
+    "denied(good[:48])",
+    "denied(good + [(list(files)[50], files[list(files)[50]])])",
+    "denied(good[:-1] + [(good[-1][0], '0' * 64)])",
+    "denied(good + [('999_unreviewed.sql', '1' * 64)])",
+    "with TemporaryDirectory() as d:",
+    "    file = Path(d) / '.env.portal'",
+    "    base = '\\n'.join(key + '=false' for key in m['FLAGS'][:3]) + '\\n'",
+    "    file.write_text(base)",
+    "    os.chmod(file, 0o600)",
+    "    protected_nonpayment(file)",
+    "    file.write_text(base + 'ENABLE_DEVELOPMENT_AUTH=false\\n')",
+    "    protected_nonpayment(file)",
+    "    for unsafe in (base + 'ENABLE_DEVELOPMENT_AUTH=true\\n',",
+    "                   base.replace('RCAT_POS_PAYMENT_QR_RELEASE_APPROVED=false\\n', ''),",
+    "                   base + 'RCAT_POS_PAYMENT_SLIP_RELEASE_APPROVED=true\\n',",
+    "                   base + 'RCAT_POS_PAYMENT_SLIP_RELEASE_APPROVED=false\\n'):",
+    "        file.write_text(unsafe)",
+    "        try: protected_nonpayment(file)",
+    "        except Blocked: pass",
+    "        else: raise AssertionError('unsafe environment admitted')",
+    "    file.write_text(base)",
+    "    os.chmod(file, 0o644)",
+    "    try: protected_nonpayment(file)",
+    "    except Blocked: pass",
+    "    else: raise AssertionError('unsafe permissions admitted')",
+    "print('PASS: pure ledger fail-closed tests')",
+  ].join("\n");
+  const result = execute("python3", ["-c", fixture, planner, root]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /PASS: pure ledger/);
+  const source = readFileSync(planner, "utf8");
+  assert.match(source, /BEGIN READ ONLY/);
+  assert.match(source, /"exec", "-T", "postgres"/);
+  assert.match(source, /"schemaMutation": "NONE"/);
+  assert.match(source, /"paymentApproval": False/);
+  assert.doesNotMatch(source, /compose\s+(?:up|run|build)|(?:DROP|TRUNCATE|DELETE)\s+(?:TABLE|FROM)/);
+});
+
+// Backup-only scheduled portal delta; existing Foundation operations job.
+import "./portal-scheduled-backup.test.mjs";
+
+// Read-only watchdog for the existing online-backup receipt and systemd status.
+import "./portal-watchdog.test.mjs";
+
+// Non-mutating scoped portal retention inventory.
+import "./portal-retention-preview.test.mjs";
+
+// Exact-pair expiry / protected review and initial no-op maintenance.
+import "./portal-retention.test.mjs";
+
+// Separate GitHub App notification-only scope and incident delivery deduplication.
+import "./portal-notifications.test.mjs";

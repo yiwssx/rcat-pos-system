@@ -1,0 +1,12 @@
+# UNINSTALLED — local freshness/failed-job monitor, not a second backup timer.
+[Unit]
+Description=RCAT POS local backup watchdog every 15 minutes
+
+[Timer]
+OnCalendar=*-*-* *:00/15:00
+Persistent=true
+AccuracySec=1min
+Unit=rcat-pos-portal-watchdog.service
+
+[Install]
+WantedBy=timers.target
