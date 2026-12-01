@@ -277,11 +277,8 @@ test("rendered admission guard accepts exact manifest + normalized Compose only"
   assert.equal(admitRendered(rendered.replace('"name":', '"unexpected":NaN,"name":')), "REFUSED");
 });
 
-test("first-install effective environment inherits image defaults without admitting extra Customer overrides", () => {
-  const rendered = syntheticComposeRendered();
+function assertFixedEnvironment(rendered) {
   assert.equal(Object.hasOwn(rendered.services.customer, "environment"), false);
-  assert.equal(admitRendered(JSON.stringify(rendered)), "ACCEPTED");
-
   const evidence = Object.fromEntries(
     Object.keys(rendered.services).map((name) => [name + "-config.json",
       JSON.stringify({ config: {
@@ -313,6 +310,12 @@ print(json.dumps(scope["fixed_environment"](json.dumps(rendered).encode(),
   });
   assert.deepEqual(effective.setup.entrypoint, rendered.services.setup.entrypoint);
   assert.equal(effective.setup.cmd, null);
+}
+
+test("first-install effective environment inherits image defaults without admitting extra Customer overrides", () => {
+  const rendered = syntheticComposeRendered();
+  assert.equal(admitRendered(JSON.stringify(rendered)), "ACCEPTED");
+  assertFixedEnvironment(rendered);
 
   rendered.services.customer.environment = { NODE_ENV: "unreviewed" };
   assert.equal(admitRendered(JSON.stringify(rendered)), "REFUSED");
@@ -397,6 +400,7 @@ test("Docker Compose resolves the pinned isolated configuration without payment 
     }
     assert.equal(admitted, "ACCEPTED", "rendered configuration violated the exact source guard");
     const rendered = JSON.parse(result.stdout);
+    assertFixedEnvironment(rendered);
     assert.equal(rendered.name, project);
     for (const flag of flags) assert.equal(rendered.services.api.environment[flag], "false");
     assert.equal(rendered.services.api.image, "ghcr.io/yiwssx/rcat-pos-system-api@" + values[digests[0]]);
