@@ -106,6 +106,96 @@ test("bootstrap refuses a non-isolated database target before any SQL", () => {
   assert.match(missing.stderr, /distinct generated credentials required/);
 });
 
+// Execute the real bootstrap under deterministic shell substitutes. This
+// regression must exercise heredoc parsing, not merely bash -n: a pending
+// heredoc consumes the next physical line even after a trailing || token.
+test("bootstrap sends only the intended SQL and fails closed on probe, migration or seed errors", () => {
+  const realBash = spawnSync("bash", ["-c", "command -v bash"], { encoding: "utf8" });
+  assert.equal(realBash.status, 0);
+  const temp = mkdtempSync(join(tmpdir(), "pos-nonpayment-bootstrap-"));
+  try {
+    function stub(name, body) {
+      writeFileSync(join(temp, name), "#!/bin/sh\nset -eu\n" + body + "\n", { mode: 0o700 });
+    }
+    stub("cat", `
+[ "$#" -eq 1 ] && [ "$1" = /run/secrets/nonpayment_dba ]
+printf '%s\\n' "$MOCK_DBA_SECRET"
+`);
+    stub("bash", `
+[ "$#" -eq 1 ] && [ "$1" = /workspace/scripts/db/migrate.sh ]
+printf 'migrate\\n' >> "$MOCK_CALLS"
+exit "$MOCK_MIGRATE_RC"
+`);
+    stub("psql", `
+if [ "$#" -eq 6 ] && [ "$1" = -X ] && [ "$2" = -At ] &&
+   [ "$3" = -v ] && [ "$4" = ON_ERROR_STOP=1 ] && [ "$5" = -c ]; then
+  printf 'probe\\n' >> "$MOCK_CALLS"
+  printf '%s\\n' "$MOCK_PROBE"
+  exit "$MOCK_PROBE_RC"
+fi
+[ "$#" -eq 6 ] && [ "$1" = -X ] && [ "$2" = -v ] &&
+[ "$3" = ON_ERROR_STOP=1 ] && [ "$4" = --single-transaction ] &&
+[ "$5" = -f ] && [ "$6" = - ]
+printf 'seed\\n' >> "$MOCK_CALLS"
+/bin/cat > "$MOCK_SQL"
+# The old failure line is invalid SQL in the heredoc, even when the
+# intended role/catalog statements below it are all otherwise correct.
+IFS= read -r first < "$MOCK_SQL"
+[ "$first" = '\\getenv auth_password RCAT_NONPAYMENT_AUTH_PASSWORD' ] || exit 3
+printf 'driver detail intentionally suppressed\\n' >&2
+exit "$MOCK_SEED_RC"
+`);
+    const calls = join(temp, "calls");
+    const sql = join(temp, "sql");
+    function run(overrides = {}) {
+      writeFileSync(calls, "");
+      writeFileSync(sql, "");
+      const result = spawnSync(realBash.stdout.trim(), [bootstrap], {
+        env: {
+          PATH: temp + ":" + process.env.PATH,
+          PGHOST: "postgres", PGPORT: "5432", PGDATABASE: "rcat_pos_nonpayment",
+          PGUSER: "rcat_nonpayment_dba",
+          RCAT_NONPAYMENT_AUTH_PASSWORD: values[secrets[0]],
+          RCAT_NONPAYMENT_TENANT_PASSWORD: values[secrets[1]],
+          MOCK_DBA_SECRET: dbSecret.trim(),
+          MOCK_CALLS: calls, MOCK_SQL: sql,
+          MOCK_PROBE: "rcat_pos_nonpayment|rcat_nonpayment_dba|0",
+          MOCK_PROBE_RC: "0", MOCK_MIGRATE_RC: "0", MOCK_SEED_RC: "0",
+          ...overrides,
+        }, encoding: "utf8", timeout: 10000,
+      });
+      return {
+        ...result, calls: readFileSync(calls, "utf8"),
+        sql: readFileSync(sql, "utf8"),
+      };
+    }
+    const success = run();
+    assert.equal(success.status, 0);
+    assert.equal(success.stderr, "");
+    assert.equal(success.stdout, "NONPAYMENT_BOOTSTRAP=PASS (synthetic schema and restricted logins only)\n");
+    assert.equal(success.calls, "probe\nmigrate\nseed\n");
+    assert.match(success.sql, /^\\getenv auth_password RCAT_NONPAYMENT_AUTH_PASSWORD\n/);
+    assert.match(success.sql, /GRANT rcat_auth TO rcat_nonpayment_auth;/);
+    assert.match(success.sql, /GRANT rcat_app TO rcat_nonpayment_tenant;/);
+    assert.match(success.sql, /INSERT INTO rcat\.menu_products/);
+    assert.doesNotMatch(success.sql, /synthetic initialization failed/);
+    for (const [overrides, callsExpected, denial] of [
+      [{ MOCK_PROBE_RC: "1" }, "probe\n", "cannot verify fresh synthetic cluster"],
+      [{ MOCK_PROBE: "rcat_pos_nonpayment|rcat_nonpayment_dba|1" }, "probe\n", "database is not the fresh dedicated cluster"],
+      [{ MOCK_MIGRATE_RC: "1" }, "probe\nmigrate\n", "migration failed; stop for operator review"],
+      [{ MOCK_SEED_RC: "3" }, "probe\nmigrate\nseed\n", "synthetic initialization failed; stop for operator review"],
+    ]) {
+      const result = run(overrides);
+      assert.equal(result.status, 1);
+      assert.equal(result.stdout, "");
+      assert.equal(result.stderr, "NONPAYMENT_BOOTSTRAP_DENIED: " + denial + "\n");
+      assert.equal(result.calls, callsExpected);
+    }
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
 const pythonProbe = `
 import json, runpy, sys
 scope = runpy.run_path(sys.argv[1])
