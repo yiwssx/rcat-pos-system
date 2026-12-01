@@ -245,7 +245,7 @@ def fixed_environment(rendered, evidence):
     for name in RUNTIME:
         cfg = jsonobj(evidence[name+"-config.json"])["config"]
         env = dict(v.split("=",1) for v in cfg.get("Env",[]))
-        env.update(services[name]["environment"])
+        env.update(services[name].get("environment",{}))
         # Compose non-null entrypoint deliberately overrides the image entrypoint
         # and ignores its default CMD.
         out[name] = {"env":env,"entrypoint":services[name].get("entrypoint") or cfg.get("Entrypoint"),
