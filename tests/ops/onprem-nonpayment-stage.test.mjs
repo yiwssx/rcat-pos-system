@@ -375,3 +375,10 @@ test("Docker Compose resolves the pinned isolated configuration without payment 
     rmSync(temp, { recursive: true, force: true });
   }
 });
+
+test("one-time nonpayment provisioning and launch fail closed (synthetic, no Host action)", () => {
+  const result = spawnSync("python3", [join(root, "tests/ops/onprem-nonpayment-first-install.test.py")], {
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 0, result.stderr);
+});
