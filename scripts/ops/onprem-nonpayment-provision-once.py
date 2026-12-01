@@ -16,7 +16,7 @@ import tempfile
 import time
 
 LAUNCHER_NAME = "onprem-nonpayment-first-install.py"
-LAUNCHER_SHA256 = "3d2178532bdc23421b95a24665266e03e85dbec20ccaffb6b5a6ef5d2d6b0dfe"
+LAUNCHER_SHA256 = "d3d092b382921c70bc9f3fab792be4f1dbdab9a19c8e9f481712a3dd8bff98cd"
 HELPER_SHA256 = "757e76547b7683089d9ec09be974622a120f7ece2005b1de0aaa2a25f148662a"
 SOURCE_MANIFEST_SHA256 = "c48ae849df282974e9e309951eb902e072b2692c0dab00dd959a6c253cb0adec"
 ENV = {"PATH":"/usr/sbin:/usr/bin:/sbin:/bin","LANG":"C","LC_ALL":"C","HOME":"/nonexistent"}
