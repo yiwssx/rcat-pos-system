@@ -277,6 +277,47 @@ test("rendered admission guard accepts exact manifest + normalized Compose only"
   assert.equal(admitRendered(rendered.replace('"name":', '"unexpected":NaN,"name":')), "REFUSED");
 });
 
+test("first-install effective environment inherits image defaults without admitting extra Customer overrides", () => {
+  const rendered = syntheticComposeRendered();
+  assert.equal(Object.hasOwn(rendered.services.customer, "environment"), false);
+  assert.equal(admitRendered(JSON.stringify(rendered)), "ACCEPTED");
+
+  const evidence = Object.fromEntries(
+    Object.keys(rendered.services).map((name) => [name + "-config.json",
+      JSON.stringify({ config: {
+        Env: ["IMAGE_DEFAULT=keep", "NODE_ENV=image-default"],
+        Entrypoint: ["/image-entrypoint"], Cmd: ["serve"],
+        User: "1001", WorkingDir: "/app",
+      } })]),
+  );
+  const probe = `
+import json, runpy, sys
+scope = runpy.run_path(sys.argv[1])
+rendered, evidence = json.load(sys.stdin)
+print(json.dumps(scope["fixed_environment"](json.dumps(rendered).encode(),
+    {name: value.encode() for name, value in evidence.items()})))
+`;
+  const result = spawnSync("python3", ["-c", probe,
+    join(root, "scripts/ops/onprem-nonpayment-first-install.py")], {
+    input: JSON.stringify([rendered, evidence]), encoding: "utf8",
+  });
+  assert.equal(result.status, 0);
+  assert.equal(result.stderr, "");
+  const effective = JSON.parse(result.stdout);
+  assert.deepEqual(effective.customer, {
+    env: { IMAGE_DEFAULT: "keep", NODE_ENV: "image-default" },
+    entrypoint: ["/image-entrypoint"], cmd: ["serve"], user: "1001", working_dir: "/app",
+  });
+  assert.deepEqual(effective.api.env, {
+    IMAGE_DEFAULT: "keep", ...rendered.services.api.environment,
+  });
+  assert.deepEqual(effective.setup.entrypoint, rendered.services.setup.entrypoint);
+  assert.equal(effective.setup.cmd, null);
+
+  rendered.services.customer.environment = { NODE_ENV: "unreviewed" };
+  assert.equal(admitRendered(JSON.stringify(rendered)), "REFUSED");
+});
+
 test("rendered admission rejects all changed target/runtime/privilege and secret paths", () => {
   const cases = [
     (r) => { r.name = "rcat-pos-staging"; },
