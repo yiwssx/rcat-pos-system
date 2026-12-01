@@ -115,3 +115,48 @@ mount, Docker socket or shared pilot volume is part of this manifest.
 
 Runtime proof, protected root policy, independent Stage result, actual launcher,
 publisher permission and eventual deployment remain separate gates.
+
+## One-time local first-install launcher source
+
+The proposed fixed launcher and one-shot provision wrapper implement the future
+Host gate above; this source change **does not execute** it. Keep all previously
+accepted provenance and actual cache admission evidence distinct from this new
+source review. In particular:
+
+- The owner-reviewed transport is exactly 58 source files at
+  `58ae71c4df552860357cc73c170da16319ad787c`, including #189's volume correction,
+  and 54 migrations identical to the signed release source
+  `f63d83f93856bdc0b1aac156d4cc3244f4bf2dfa`.
+- The fixed four independent signed attestation bundles and OCI metadata bytes
+  from Deployment Control #75 evidence #7270045966 and #7287406556 remain pinned;
+  actual Host cache admission #7295590189 is preserved. Recheck only exact local
+  cache identity and current Host assumptions (no pulls or fresh publication).
+- A separate root-local operator invocation of the SHA256-pinned package
+  confirms the enrolled RCAT machine and exact one-time isolated target at the
+  local terminal. It refuses either target directory or dedicated resource
+  collision. Generates four distinct private random credentials; writes only
+  fixed exclusive root-owned source/config/evidence and a short-lived one-use
+  local first-install intent, never an Issue-supplied template or secret.
+- A fixed root launcher validates those inputs and the actual full Compose
+  render, serializes with a dedicated lock, consumes the exact intent before
+  Docker creation, and creates the fixed stopped project with no build or pull.
+  It checks exact container platform manifest, effective config, network and
+  volume identity, tmpfs and mounts before starting target code. Then it starts
+  PostgreSQL, runs setup once, verifies migration checksums/isolated DB and
+  initial synthetic rows, and starts API and Customer; checks real health and
+  loopback binding. Unexpected state stops without cleanup, replay or retry.
+- The root-only `verify-current` entrypoint does not deploy or start anything.
+  It rechecks the consumed local intent, exact protected inputs and actual
+  existing runtime/initial DB for a separate independent Stage App acceptance.
+  Expired install intent never grants a new install. Its bounded JSON omits
+  credentials, machine ID and raw output. It is not recurring deploy policy.
+- Successful local activation verifies local non-loopback address refusal and
+  explicit unsafe Docker routing setting refusal, not actual peer-LAN
+  observation. Keep peer-LAN proof separate; no DNS, firewall, daemon config,
+  payment pilot, live Payment or Production changes are permitted.
+
+The package provision wrapper is included for review; it expects the reviewed
+exact transport and a locally SHA256-verified package in memory, with fixed
+entry names and no automatic downloading. Do not run repository source alone
+as though it were a prepared Host package. Independent CI/source review and
+actual operator evidence are still required.
