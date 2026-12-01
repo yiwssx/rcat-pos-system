@@ -201,7 +201,9 @@ exit "$MOCK_SEED_RC"
 const hostedActions = process.env.CI === "true" &&
   process.env.GITHUB_ACTIONS === "true" &&
   process.env.RUNNER_ENVIRONMENT === "github-hosted";
-test("hosted CI: real pinned PostgreSQL seed and launcher DB proofs", {
+for (const recovering of [false, true]) test(recovering ?
+  "hosted CI: real pinned PostgreSQL post-consume continuation, rollback and replay proof" :
+  "hosted CI: real pinned PostgreSQL seed and launcher DB proofs", {
   skip: hostedActions ? false : "requires an ephemeral GitHub-hosted CI runner",
   timeout: 180000,
 }, () => {
@@ -272,32 +274,67 @@ test("hosted CI: real pinned PostgreSQL seed and launcher DB proofs", {
       ...["db/migrations", "scripts/db/migrate.sh", "infra/onprem/nonpayment/bootstrap.sh"].flatMap(path => [
         "--mount", "type=bind,src=" + join(root, path) + ",dst=/workspace/" + path + ",readonly",
       ]),
-      "--entrypoint", "/bin/bash", setup, "/workspace/infra/onprem/nonpayment/bootstrap.sh",
+      "--entrypoint", "/bin/bash", setup, ...(recovering ? [
+        "-euc", 'export PGPASSWORD="$(cat /run/secrets/nonpayment_dba)"; bash /workspace/scripts/db/migrate.sh',
+      ] : ["/workspace/infra/onprem/nonpayment/bootstrap.sh"]),
     ], "CI setup container creation failed");
-    check(["start", "--attach", setupId], "CI bootstrap reported failure", 70000);
+    check(["start", "--attach", setupId], "CI bootstrap/migrations reported failure", 70000);
     assert.equal(check(["inspect", "--format", "{{.State.ExitCode}}", setupId], "CI setup state unavailable"), "0");
 
     // Use the actual first-install implementation's DB checks, directing its
     // fixed read-only psql exec ONLY to the unique disposable CI container.
     const verify = spawnSync("python3", ["-c", `
-import hashlib, pathlib, runpy, subprocess, sys
-root, target, config = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+import hashlib, json, pathlib, runpy, subprocess, sys, types
+root, target, config, recovering = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]=="true"
 l = runpy.run_path(root / "scripts/ops/onprem-nonpayment-first-install.py")
+r = runpy.run_path(root / "scripts/ops/onprem-nonpayment-postsetup.py")
 pins = {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
         for p in (root / "db/migrations").glob("[0-9][0-9][0-9]_*.sql")}
 assert len(pins) == 54
 class CiOnly:
-    def docker(self, *args, command_input):
-        assert args[:3] == ("exec", "-i", l["PROJECT"] + "-postgres-1")
-        assert args[3:] == ("psql", "-X", "-At", "-v", "ON_ERROR_STOP=1", "-U",
-                             "rcat_nonpayment_dba", "-d", "rcat_pos_nonpayment")
+    def docker(self, *args, command_input, timeout=20):
+        assert args[:3] in (("exec", "-i", l["PROJECT"] + "-postgres-1"), ("exec", "-i", target))
+        assert args[3:] in (("psql", "-X", "-At", "-v", "ON_ERROR_STOP=1", "-U",
+                             "rcat_nonpayment_dba", "-d", "rcat_pos_nonpayment"),
+                            ("psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-U",
+                             "rcat_nonpayment_dba", "-d", "rcat_pos_nonpayment", "-f", "-"))
         return subprocess.check_output(["docker", "--host", "unix:///var/run/docker.sock",
           "--config", config, "exec", "-i", target, *args[3:]], input=command_input,
-          stderr=subprocess.DEVNULL, timeout=10)
-l["Local"].verify_database(CiOnly(), pins)
+          stderr=subprocess.DEVNULL, timeout=timeout)
+local=CiOnly()
+if recovering:
+    # Build migration-only state using the real signed setup image, then use
+    # the exact recovery SQL from the proposed module. No fake PG responses.
+    lm=types.SimpleNamespace(**l)
+    ids={"postgres":target}
+    credentials=json.load(sys.stdin)
+    r["verify_db"](lm,local,ids,pins)
+    payload=r["seed_payload"](lm,pins,credentials)
+    assert not any(secret in payload for secret in credentials.values())
+    # Deliberate test-only transaction error AFTER the first role create/grant,
+    # proving no partial role/data mutation survives on the real server.
+    first="GRANT rcat_auth TO rcat_nonpayment_auth;"
+    fault=payload.replace(first,first+"\\nSELECT 1/0;",1)
+    assert fault!=payload
+    try:
+        r["psql"](local,target,fault)
+    except subprocess.CalledProcessError: pass
+    else: raise AssertionError("CI transaction failure was not refused")
+    r["verify_db"](lm,local,ids,pins)
+    assert r["psql"](local,target,payload)==b"NONPAYMENT_SEED_COMMITTED"
+    r["verify_db"](lm,local,ids,pins,True)
+    # A seeded database must refuse the exact same recovery transaction.
+    try:
+        r["psql"](local,target,payload)
+    except subprocess.CalledProcessError: pass
+    else: raise AssertionError("CI seeded transaction replay was not refused")
+    r["verify_db"](lm,local,ids,pins,True)
+l["Local"].verify_database(local, pins)
 print("CI_DATABASE_PROOFS=PASS")
-`, root, pgId, temp], { encoding: "utf8", timeout: 40000, env: { PATH: process.env.PATH, HOME: temp } });
-    assert.equal(verify.status, 0, "actual launcher DB proof failed on the real bootstrap");
+`, root, pgId, temp, String(recovering)], { encoding: "utf8", timeout: 90000,
+      input: recovering ? JSON.stringify(Object.fromEntries(secrets.slice(0,2).map(key => [key, values[key]]))) : "",
+      env: { PATH: process.env.PATH, HOME: temp } });
+    assert.equal(verify.status, 0, "actual launcher/recovery DB proof failed");
     assert.equal(verify.stdout.trim(), "CI_DATABASE_PROOFS=PASS");
 
     // Real login credentials and membership must work with non-inherited roles.
@@ -636,6 +673,14 @@ test("Docker Compose resolves the pinned isolated configuration without payment 
 
 test("one-time nonpayment provisioning and launch fail closed (synthetic, no Host action)", () => {
   const result = spawnSync("python3", [join(root, "tests/ops/onprem-nonpayment-first-install.test.py")], {
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 0, result.stderr);
+});
+
+
+test("post-consume continuation remains bounded and one-time (synthetic, no Host action)", () => {
+  const result = spawnSync("python3", [join(root, "tests/ops/onprem-nonpayment-postsetup.test.py")], {
     encoding: "utf8",
   });
   assert.equal(result.status, 0, result.stderr);
