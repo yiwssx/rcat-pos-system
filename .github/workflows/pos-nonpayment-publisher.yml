@@ -1,0 +1,52 @@
+name: Protected Nonpayment Publisher (one-shot)
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  protected-publisher:
+    if: >-
+      github.repository == 'yiwssx/rcat-pos-system' &&
+      github.repository_id == '1442358980' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.actor_id == '48784420' &&
+      github.actor == 'yiwssx' &&
+      github.triggering_actor == 'yiwssx' &&
+      github.run_attempt == '1'
+    environment: pos-nonpayment-publisher
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    steps:
+      - name: Require independently enrolled Environment
+        env:
+          ARMED: ${{ vars.RCAT_NONPAYMENT_PUBLISHER_ARMED }}
+        run: test "$ARMED" = "one-shot-v1"
+      - name: Checkout only the exact reviewed main source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+      - name: One independently enrolled protected publication
+        env:
+          RCAT_PUBLISHER_CONFIG: ${{ secrets.RCAT_PUBLISHER_CONFIG }}
+          RCAT_PUBLISHER_PEM: ${{ secrets.RCAT_PUBLISHER_PEM }}
+          RCAT_CONTROL_READER_PEM: ${{ secrets.RCAT_CONTROL_READER_PEM }}
+          RCAT_POS_READ_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          sudo -n --preserve-env=RCAT_PUBLISHER_CONFIG,RCAT_PUBLISHER_PEM,RCAT_CONTROL_READER_PEM,RCAT_POS_READ_TOKEN,GITHUB_ACTIONS,RUNNER_ENVIRONMENT,GITHUB_REPOSITORY,GITHUB_REPOSITORY_ID,GITHUB_REF,GITHUB_SHA,GITHUB_WORKFLOW_REF,GITHUB_WORKFLOW_SHA,GITHUB_RUN_ID,GITHUB_RUN_ATTEMPT,GITHUB_EVENT_NAME,GITHUB_ACTOR_ID,GITHUB_ACTOR,GITHUB_TRIGGERING_ACTOR,GITHUB_JOB /usr/bin/python3 -I -B "$GITHUB_WORKSPACE/scripts/ops/pos-nonpayment-publisher.py"
+      - name: Transfer only the sealed non-secret receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: pos-nonpayment-publisher-receipt
+          path: /tmp/rcat-pos-publisher-receipt/run.json
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0

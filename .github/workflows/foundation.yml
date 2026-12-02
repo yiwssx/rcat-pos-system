@@ -56,6 +56,8 @@ jobs:
       - name: Qualify bounded staging-only large Guest catalogue and SSE read probes
         if: steps.impact.outputs.onprem_ops == 'true'
         run: node --test tests/ops/onprem-qualification.test.mjs
+      - name: Verify one-shot protected Publisher launcher refusal checks
+        run: python3 -B -m unittest discover -s tests/ops -p test_pos_nonpayment_publisher.py -q
       - name: Verify required files, metadata, license and source pins
         shell: bash
         run: |
