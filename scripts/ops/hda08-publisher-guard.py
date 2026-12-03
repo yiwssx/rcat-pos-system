@@ -85,9 +85,9 @@ def manifest(env, *, now=None):
 # Native main-push signing. No App key, dispatch or per-release input.
 PULL_CI = {404076304: "Validate planning docs and repository skills",
            404103923: "Nx build, tests, types, formatting and smoke"}
-PULL_PATH = "libs/ui/src/pos-tokens.css"
-PULL_TOKEN = re.compile(r"  --(pos-radius|pos-radius-lg): ([0-9]+(?:\.[0-9]+)?)rem;")
-PULL_BOUNDS = {"pos-radius": (0.5, 1.0), "pos-radius-lg": (1.0, 1.5)}
+PULL_PATH = "libs/ui/src/spartan-theme.css"
+PULL_TOKEN = re.compile(r"  --(radius): ([0-9]+(?:\.[0-9]+)?)rem;")
+PULL_BOUNDS = {"radius": (0.5, 1.0)}
 
 
 def pull_context(env, event, *, now=None):
@@ -117,8 +117,8 @@ def pull_context(env, event, *, now=None):
 
 
 def pull_tokens(old, new):
-    # Exactly the existing Control classifier: no structural/theme or payment
-    # changes. Full tree mode/path comparison occurs before accepting blobs.
+    # Native pull permits only the canonical Spartan radius, not legacy tokens.
+    # No structural CSS, palette or payment changes. Full tree mode/path comparison occurs before accepting blobs.
     require(0 < len(old) <= 16384 and 0 < len(new) <= 16384)
     before = old.decode("ascii").splitlines(keepends=True)
     after = new.decode("ascii").splitlines(keepends=True)

@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 import runpy
+import subprocess
 from pathlib import Path
 import unittest
 
@@ -103,13 +104,50 @@ class PullGuardTests(unittest.TestCase):
                 G["pull_context"](self.env,dict(self.event,**{key:value}),now=self.now)
 
     def test_only_bounded_token_substitutions(self):
-        before=b":root {\n  --pos-radius: 0.5rem;\n}\n"
+        before=b":root {\n  --radius: 0.5rem;\n}\n"
         after=before.replace(b"0.5rem",b"0.75rem")
-        self.assertEqual(G["pull_tokens"](before,after),["pos-radius"])
+        self.assertEqual(G["pull_tokens"](before,after),["radius"])
         for rejected in (before,before.replace(b"0.5rem",b"1.1rem"),after+b"body{}\n",
                          after.replace(b":root",b"body")):
             with self.assertRaises(ValueError):
                 G["pull_tokens"](before,rejected)
+
+    def test_canonical_theme_and_foundation_agree(self):
+        root = Path(__file__).resolve().parents[2]
+        path = G["PULL_PATH"]
+        before = (root / path).read_bytes()
+        rows = [line for line in before.splitlines(keepends=True)
+                if G["PULL_TOKEN"].fullmatch(line.decode("ascii").rstrip("\n"))]
+        self.assertEqual(len(rows), 1)
+        replacement = b"  --radius: 0.875rem;\n" if rows[0] != b"  --radius: 0.875rem;\n" else b"  --radius: 0.75rem;\n"
+        after = before.replace(rows[0], replacement)
+        self.assertEqual(G["pull_tokens"](before, after), ["radius"])
+        patch = f"+++ b/{path}\n@@ -1 +1 @@\n-" + rows[0].decode() + "+" + replacement.decode()
+        result = subprocess.run(["node", "--input-type=module", "-e",
+            "import {inspectSpartanUiPatch} from './scripts/ci/spartan-ios-policy.mjs';"
+            "import {readFileSync} from 'node:fs';"
+            "if (inspectSpartanUiPatch(readFileSync(0,'utf8')).length) process.exit(1);"],
+            cwd=root, input=patch, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for denied in (after.replace(b"--background: #f1f5fb", b"--background: #ffffff"),
+                       after.replace(b"--radius:", b"--pos-radius:"),
+                       after.replace(b"--radius-lg: var(--radius)", b"--radius-lg: 1rem")):
+            with self.assertRaises(ValueError):
+                G["pull_tokens"](before, denied)
+        def git(*args):
+            if args[0] == "rev-parse":
+                return (("a" if args[1] == "HEAD^1" else "b") * 40).encode() + b"\n"
+            if args[0] == "status":
+                return b""
+            if args[0] == "diff-tree":
+                return b":100644 100644 " + b"1"*40 + b" " + b"2"*40 + b" M\0" + path.encode() + b"\0"
+            if args[0] == "cat-file":
+                return before if args[-1] == "1"*40 else after
+            raise AssertionError(args)
+        self.assertEqual(G["pull_delta"]("a"*40, "b"*40, git), ["radius"])
+        path = "libs/ui/src/pos-tokens.css"
+        with self.assertRaises(ValueError):
+            G["pull_delta"]("a"*40, "b"*40, git)
 
     def test_exact_required_ci_not_inferred_from_run_alone(self):
         source="b"*40
