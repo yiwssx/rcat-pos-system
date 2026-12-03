@@ -82,9 +82,148 @@ def manifest(env, *, now=None):
     return dict(result, digests=digests)
 
 
+# Native main-push signing. No App key, dispatch or per-release input.
+PULL_CI = {404076304: "Validate planning docs and repository skills",
+           404103923: "Nx build, tests, types, formatting and smoke"}
+PULL_PATH = "libs/ui/src/pos-tokens.css"
+PULL_TOKEN = re.compile(r"  --(pos-radius|pos-radius-lg): ([0-9]+(?:\.[0-9]+)?)rem;")
+PULL_BOUNDS = {"pos-radius": (0.5, 1.0), "pos-radius-lg": (1.0, 1.5)}
+
+
+def pull_context(env, event, *, now=None):
+    now = datetime.now(timezone.utc) if now is None else now
+    start = utc_timestamp(env.get("PULL_ISSUED_AT", ""))
+    end = utc_timestamp(env.get("PULL_EXPIRES_AT", ""))
+    base, source = env.get("PULL_BASE", ""), env.get("GITHUB_SHA", "")
+    require(start <= now < end <= start + timedelta(days=30)
+            and env.get("PULL_ENABLED") == "true"
+            and env.get("GITHUB_REPOSITORY") == "yiwssx/rcat-pos-system"
+            and env.get("GITHUB_REPOSITORY_ID") == "1442358980"
+            and env.get("GITHUB_EVENT_NAME") == "push"
+            and env.get("GITHUB_REF") == "refs/heads/main"
+            and env.get("GITHUB_WORKFLOW_REF") == "yiwssx/rcat-pos-system/" + WORKFLOW + "@refs/heads/main"
+            and env.get("GITHUB_RUN_ATTEMPT") == "1"
+            and env.get("GITHUB_ACTOR") == env.get("GITHUB_TRIGGERING_ACTOR") == "yiwssx"
+            and env.get("GITHUB_ACTOR_ID") == "48784420"
+            and re.fullmatch(r"[0-9a-f]{40}", base)
+            and re.fullmatch(r"[0-9a-f]{40}", source) and base != source
+            and event.get("before") == base and event.get("after") == source
+            and event.get("ref") == "refs/heads/main"
+            and event.get("deleted") is False and event.get("forced") is False
+            and event.get("repository", {}).get("id") == 1442358980
+            and event.get("repository", {}).get("private") is False
+            and event.get("sender", {}).get("id") == 48784420)
+    return base, source
+
+
+def pull_tokens(old, new):
+    # Exactly the existing Control classifier: no structural/theme or payment
+    # changes. Full tree mode/path comparison occurs before accepting blobs.
+    require(0 < len(old) <= 16384 and 0 < len(new) <= 16384)
+    before = old.decode("ascii").splitlines(keepends=True)
+    after = new.decode("ascii").splitlines(keepends=True)
+    require(len(before) == len(after))
+    changed = set()
+    for a, b in zip(before, after):
+        if a == b:
+            continue
+        require(a.endswith("\n") and b.endswith("\n"))
+        m, n = PULL_TOKEN.fullmatch(a[:-1]), PULL_TOKEN.fullmatch(b[:-1])
+        require(m is not None and n is not None and m[1] == n[1] and m[1] not in changed)
+        name = m[1]
+        require(sum(PULL_TOKEN.fullmatch(x.rstrip("\n")) is not None
+                    and PULL_TOKEN.fullmatch(x.rstrip("\n"))[1] == name for x in before) == 1)
+        lo, hi = PULL_BOUNDS[name]
+        require(lo <= float(n[2]) <= hi)
+        changed.add(name)
+    require(bool(changed))
+    return sorted(changed)
+
+
+def pull_delta(base, source, git):
+    # git is the fixed runner command below, not an issue-supplied shell.
+    require(git("rev-parse", "HEAD").strip() == source.encode("ascii")
+            and git("rev-parse", "HEAD^1").strip() == base.encode("ascii")
+            and git("status", "--porcelain") == b"")
+    rows = git("diff-tree", "--no-commit-id", "--raw", "-r", "-z",
+               "--no-renames", "--no-abbrev", base, source, "--").split(b"\0")
+    require(len(rows) == 3 and rows[1] == PULL_PATH.encode("ascii") and rows[2] == b"")
+    pair = re.fullmatch(rb":100644 100644 ([0-9a-f]{40}) ([0-9a-f]{40}) M", rows[0])
+    require(pair is not None and pair[1] != pair[2])
+    return pull_tokens(*(git("cat-file", "blob", oid.decode("ascii")) for oid in pair.groups()))
+
+
+def pull_ci(source, api):
+    repo = "repos/yiwssx/rcat-pos-system"
+    data = api(repo + "/actions/runs?head_sha=" + source + "&branch=main&event=push&per_page=100")
+    rows = data["workflow_runs"]
+    require(type(rows) is list and data["total_count"] == len(rows) <= 100)
+    for wid, name in PULL_CI.items():
+        matches = [r for r in rows if r["workflow_id"] == wid]
+        if not matches:
+            return False
+        require(len(matches) == 1)
+        run = matches[0]
+        require(run["head_sha"] == source and run["head_branch"] == "main" and run["event"] == "push"
+                and type(run["id"]) is int and run["id"] > 0
+                and all(run[k]["id"] == 1442358980 and run[k]["private"] is False
+                        for k in ("repository", "head_repository")))
+        if run["status"] != "completed":
+            return False
+        require(run["conclusion"] == "success")
+        data = api(repo + "/actions/runs/" + str(run["id"]) + "/jobs?filter=latest&per_page=100")
+        jobs = data["jobs"]
+        require(type(jobs) is list and data["total_count"] == len(jobs) <= 100)
+        actual = [j for j in jobs if j["name"] == name]
+        require(len(actual) == 1 and actual[0]["head_sha"] == source
+                and actual[0]["run_id"] == run["id"] and actual[0]["status"] == "completed"
+                and actual[0]["conclusion"] == "success")
+    return True
+
+
+def pull_event(env):
+    with open(env["GITHUB_EVENT_PATH"], "rb") as file:
+        raw = file.read(1048577)
+    require(len(raw) <= 1048576)
+    return json.loads(raw)
+
+
+def pull_gate(env):
+    import subprocess
+    import time
+    event=pull_event(env)
+    base, source = pull_context(env, event)
+    def command(args):
+        return subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, timeout=30, check=True).stdout
+    def git(*args):
+        return command(["git", "--no-replace-objects", *args])
+    def api(path):
+        return json.loads(command(["gh", "api", path]))
+    try:
+        pull_delta(base, source, git)
+    except (ValueError, UnicodeError):
+        # A noneligible main change remains ordinary CI, not a release.
+        print("eligible=false")
+        return
+    deadline = time.monotonic() + 1200
+    while True:
+        pull_context(env, event)
+        require(api("repos/yiwssx/rcat-pos-system/git/ref/heads/main")["object"]["sha"] == source)
+        if pull_ci(source, api):
+            break
+        require(time.monotonic() < deadline)
+        time.sleep(20)
+    print("eligible=true")
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["guard"]:
         guard(os.environ, json.load(sys.stdin))
+    elif sys.argv[1:] == ["pull-gate"]:
+        pull_gate(os.environ)
+    elif sys.argv[1:] == ["pull-context"]:
+        pull_context(os.environ,pull_event(os.environ))
     elif sys.argv[1:] == ["manifest"]:
         print(json.dumps(manifest(os.environ), sort_keys=True, separators=(",", ":")))
     else:

@@ -73,8 +73,8 @@ permissions:
 
 concurrency:
   # A new push may supersede CI, but never interrupt a signed release midway.
-  group: onprem-staging-${{ github.event_name == 'workflow_dispatch' && 'signed-release' || 'ci' }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+  group: onprem-staging-${{ (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && vars.RCAT_POS_PULL_ENABLED == 'true' && github.event.before == vars.RCAT_POS_PULL_BASE)) && 'signed-release' || 'ci' }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && !(github.event_name == 'push' && vars.RCAT_POS_PULL_ENABLED == 'true' && github.event.before == vars.RCAT_POS_PULL_BASE) }}
 
 jobs:
   build-and-inspect:
@@ -156,15 +156,51 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  pull-release-gate:
+    name: Gate one automatic Nonpayment signed release
+    needs: build-and-inspect
+    # Owner-controlled one-use source base + <=30 day window; disabled by default.
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.actor_id == '48784420' && github.run_attempt == '1' &&
+      vars.RCAT_POS_PULL_ENABLED == 'true' &&
+      vars.RCAT_POS_PULL_BASE != '' && github.event.before == vars.RCAT_POS_PULL_BASE
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      eligible: ${{ steps.pull.outputs.eligible }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check exact effective CSS delta and required push CI
+        id: pull
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL_ENABLED: ${{ vars.RCAT_POS_PULL_ENABLED }}
+          PULL_BASE: ${{ vars.RCAT_POS_PULL_BASE }}
+          PULL_ISSUED_AT: ${{ vars.RCAT_POS_PULL_ISSUED_AT }}
+          PULL_EXPIRES_AT: ${{ vars.RCAT_POS_PULL_EXPIRES_AT }}
+        run: python3 scripts/ops/hda08-publisher-guard.py pull-gate >> "$GITHUB_OUTPUT"
+
   signed-release:
-    name: Manually sign four Staging OCI image digests (never deploy)
+    name: Sign four Staging OCI image digests (never deploy)
+    needs: [build-and-inspect, pull-release-gate]
     # Default-disabled; one separately approved SHA/request/expiry and distinct publisher.
     if: >-
-      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
-      ((github.actor == 'yiwssx' && inputs.target == '' && inputs.expected_sha == '' && inputs.request_digest == '') ||
+      always() && !cancelled() && github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_dispatch' && ((github.actor == 'yiwssx' && inputs.target == '' && inputs.expected_sha == '' && inputs.request_digest == '') ||
        (vars.RCAT_POS_HDA08_ENABLED == 'true' && vars.RCAT_POS_HDA08_PUBLISHER_ID != '' &&
         inputs.target == 'rcat-pos-nonpayment-stage' &&
-        github.actor_id == vars.RCAT_POS_HDA08_PUBLISHER_ID && github.actor != 'yiwssx'))
+        github.actor_id == vars.RCAT_POS_HDA08_PUBLISHER_ID && github.actor != 'yiwssx'))) ||
+       (github.event_name == 'push' && needs.build-and-inspect.result == 'success' &&
+        needs.pull-release-gate.result == 'success' && needs.pull-release-gate.outputs.eligible == 'true' &&
+        github.actor_id == '48784420' && github.run_attempt == '1' &&
+        vars.RCAT_POS_PULL_ENABLED == 'true' && github.event.before == vars.RCAT_POS_PULL_BASE))
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     permissions:
@@ -189,14 +225,24 @@ jobs:
           test -z "$(git status --porcelain)"
           observed="$(gh api "repos/${GITHUB_REPOSITORY}/branches/main" --jq '.commit.sha')"
           test "$observed" = "$GITHUB_SHA"
-          runs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/onprem-staging.yml/runs?head_sha=${GITHUB_SHA}&branch=main&event=push&status=success&per_page=20")"
-          jq -e --arg sha "$GITHUB_SHA" '[.workflow_runs[] | select(.head_sha == $sha and .conclusion == "success" and .event == "push")] | length > 0' <<< "$runs" > /dev/null
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            runs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/onprem-staging.yml/runs?head_sha=${GITHUB_SHA}&branch=main&event=push&status=success&per_page=20")"
+            jq -e --arg sha "$GITHUB_SHA" '[.workflow_runs[] | select(.head_sha == $sha and .conclusion == "success" and .event == "push")] | length > 0' <<< "$runs" > /dev/null
+          fi
           test -f Dockerfile.staging
           test -f .dockerignore
           grep -Fxq '.secrets' .dockerignore
           grep -Fxq '.env' .dockerignore
+      - name: Recheck native publisher window before any registry write
+        if: github.event_name == 'push'
+        env:
+          PULL_ENABLED: ${{ vars.RCAT_POS_PULL_ENABLED }}
+          PULL_BASE: ${{ vars.RCAT_POS_PULL_BASE }}
+          PULL_ISSUED_AT: ${{ vars.RCAT_POS_PULL_ISSUED_AT }}
+          PULL_EXPIRES_AT: ${{ vars.RCAT_POS_PULL_EXPIRES_AT }}
+        run: python3 scripts/ops/hda08-publisher-guard.py pull-context
       - name: Reject unbound or repeated autonomous dispatch
-        if: github.actor != 'yiwssx'
+        if: github.event_name == 'workflow_dispatch' && github.actor != 'yiwssx'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -297,7 +343,7 @@ jobs:
           push-to-registry: true
 
       - name: Bind request to actual four published OCI digests
-        if: github.actor != 'yiwssx'
+        if: github.event_name == 'workflow_dispatch' && github.actor != 'yiwssx'
         shell: bash
         env:
           HDA_ENABLED: ${{ vars.RCAT_POS_HDA08_ENABLED }}
@@ -318,13 +364,13 @@ jobs:
           mkdir -p "$RUNNER_TEMP/rcat-pos-publication"
           python3 scripts/ops/hda08-publisher-guard.py manifest > "$RUNNER_TEMP/rcat-pos-publication/manifest.json"
       - name: Attest request-bound publication manifest
-        if: github.actor != 'yiwssx'
+        if: github.event_name == 'workflow_dispatch' && github.actor != 'yiwssx'
         id: publication
         uses: actions/attest@v4
         with:
           subject-path: ${{ runner.temp }}/rcat-pos-publication/manifest.json
       - name: Normalize publication bundle filename
-        if: github.actor != 'yiwssx'
+        if: github.event_name == 'workflow_dispatch' && github.actor != 'yiwssx'
         shell: bash
         env:
           HDA_BUNDLE: ${{ steps.publication.outputs.bundle-path }}
@@ -332,7 +378,7 @@ jobs:
           set -euo pipefail
           cp -- "$HDA_BUNDLE" "$RUNNER_TEMP/rcat-pos-publication/manifest.sigstore.json"
       - name: Retain manifest and signature bundle for independent intake
-        if: github.actor != 'yiwssx'
+        if: github.event_name == 'workflow_dispatch' && github.actor != 'yiwssx'
         uses: actions/upload-artifact@v7
         with:
           name: rcat-pos-publication-${{ github.run_id }}
