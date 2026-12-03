@@ -45,7 +45,7 @@
   --preparing-line: #99701f;
   --served-line: #387557;
   --danger-soft: #fce4e6;
-  --radius: 0.75rem;
+  --radius: 0.875rem;
   /* Legacy color names are compatibility aliases, never a second palette. */
   --pos-canvas: var(--background);
   --pos-surface: var(--card);
