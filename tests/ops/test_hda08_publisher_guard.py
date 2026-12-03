@@ -77,3 +77,55 @@ class GuardTests(unittest.TestCase):
         ):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 G["manifest"](dict(self.env, **change), now=self.now)
+
+
+class PullGuardTests(unittest.TestCase):
+    def setUp(self):
+        self.now = datetime(2026,12,3,tzinfo=timezone.utc)
+        self.env = dict(PULL_ENABLED="true",PULL_BASE="a"*40,GITHUB_SHA="b"*40,
+           GITHUB_REPOSITORY="yiwssx/rcat-pos-system",GITHUB_REPOSITORY_ID="1442358980",
+           GITHUB_EVENT_NAME="push",GITHUB_REF="refs/heads/main",GITHUB_RUN_ATTEMPT="1",
+           GITHUB_WORKFLOW_REF="yiwssx/rcat-pos-system/.github/workflows/onprem-staging.yml@refs/heads/main",
+           GITHUB_ACTOR="yiwssx",GITHUB_TRIGGERING_ACTOR="yiwssx",GITHUB_ACTOR_ID="48784420",
+           PULL_ISSUED_AT="2026-12-01T00:00:00Z",PULL_EXPIRES_AT="2026-12-30T00:00:00Z")
+        self.event=dict(before="a"*40,after="b"*40,ref="refs/heads/main",deleted=False,
+           forced=False,repository=dict(id=1442358980,private=False),sender=dict(id=48784420))
+
+    def test_only_first_exact_owner_main_push_in_window(self):
+        self.assertEqual(G["pull_context"](self.env,self.event,now=self.now),("a"*40,"b"*40))
+        for key,value in (("PULL_ENABLED","false"),("GITHUB_RUN_ATTEMPT","2"),
+                          ("GITHUB_ACTOR_ID","2"),("GITHUB_EVENT_NAME","pull_request"),
+                          ("PULL_BASE","c"*40),("PULL_EXPIRES_AT","2026-12-02T00:00:00Z")):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                G["pull_context"](dict(self.env,**{key:value}),self.event,now=self.now)
+        for key,value in (("forced",True),("before","c"*40),("sender",dict(id=2))):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                G["pull_context"](self.env,dict(self.event,**{key:value}),now=self.now)
+
+    def test_only_bounded_token_substitutions(self):
+        before=b":root {\n  --pos-radius: 0.5rem;\n}\n"
+        after=before.replace(b"0.5rem",b"0.75rem")
+        self.assertEqual(G["pull_tokens"](before,after),["pos-radius"])
+        for rejected in (before,before.replace(b"0.5rem",b"1.1rem"),after+b"body{}\n",
+                         after.replace(b":root",b"body")):
+            with self.assertRaises(ValueError):
+                G["pull_tokens"](before,rejected)
+
+    def test_exact_required_ci_not_inferred_from_run_alone(self):
+        source="b"*40
+        repo={"id":1442358980,"private":False}
+        runs=[dict(workflow_id=k,id=i,head_sha=source,head_branch="main",event="push",
+                   repository=repo,head_repository=repo,status="completed",conclusion="success")
+              for i,k in enumerate(G["PULL_CI"],1)]
+        names=list(G["PULL_CI"].values())
+        def api(path):
+            if "/actions/runs?" in path:return dict(total_count=len(runs),workflow_runs=runs)
+            run=int(path.split("/actions/runs/")[1].split("/")[0])
+            jobs=[dict(name=names[run-1],run_id=run,head_sha=source,status="completed",conclusion="success")]
+            return dict(total_count=1,jobs=jobs)
+        self.assertTrue(G["pull_ci"](source,api))
+        runs[0]["status"]="in_progress"
+        self.assertFalse(G["pull_ci"](source,api))
+        runs[0].update(status="completed",conclusion="failure")
+        with self.assertRaises(ValueError):G["pull_ci"](source,api)
+
