@@ -89,6 +89,121 @@ PULL_PATH = "libs/ui/src/spartan-theme.css"
 PULL_TOKEN = re.compile(r"  --(radius): ([0-9]+(?:\.[0-9]+)?)rem;")
 PULL_BOUNDS = {"radius": (0.5, 1.0)}
 
+# This reviewed app change is separate from the new post-bridge commit identity.
+# Both IDs must be enrolled after reviewing the actual staged successor.
+PULL_REVIEWED_RUNTIME_BASE = "d3335ee63b9c64f21eed9d0fb8efa1ed10c6508f"
+PULL_REVIEWED_CUSTOMER_PATH = b"apps/customer/src/app/guest-track.page.ts"
+PULL_REVIEWED_CUSTOMER_OLD = b"5d5019c8696a5312b63c1be5ebc213dabb33c432"
+PULL_REVIEWED_CUSTOMER_NEW = b"8dae9c55161050180a1103917498ef4205bf2412"
+PULL_REVIEWED_BRIDGE_PATHS = {
+    b".github/workflows/onprem-staging.yml",
+    b"scripts/ops/hda08-publisher-guard.py",
+    b"tests/ops/test_hda08_publisher_guard.py",
+}
+PULL_RAW_DELTA = re.compile(rb":100644 100644 ([0-9a-f]{40}) ([0-9a-f]{40}) M")
+
+
+def _exact_pins(env):
+    commit, tree = env.get("PULL_EXACT_SOURCE", ""), env.get("PULL_EXACT_TREE", "")
+    if not commit and not tree:
+        return None
+    require(re.fullmatch(r"[0-9a-f]{40}", commit) and re.fullmatch(r"[0-9a-f]{40}", tree)
+            and commit == env["GITHUB_SHA"])
+    return commit.encode("ascii"), tree.encode("ascii")
+
+
+def _raw_delta(parent, commit, git):
+    parts = git("diff-tree", "--no-commit-id", "--raw", "-r", "-z",
+                "--no-renames", "--no-abbrev", parent, commit, "--").split(b"\0")
+    require(parts[-1] == b"" and len(parts) % 2 == 1)
+    result = {}
+    for metadata, path in zip(parts[:-1:2], parts[1:-1:2]):
+        pair = PULL_RAW_DELTA.fullmatch(metadata)
+        require(pair is not None and pair[1] != pair[2] and path not in result)
+        result[path] = pair.groups()
+    return result
+
+
+def pull_exact_customer_delta(base, source, pins, git):
+    commit, tree = pins
+    require(git("rev-parse", "HEAD").strip() == commit
+            and git("status", "--porcelain") == b""
+            and git("rev-list", "--parents", "-n", "1", source).split()
+            == [commit, base.encode("ascii")]
+            and git("rev-list", "--parents", "-n", "1", base).split()
+            == [base.encode("ascii"), PULL_REVIEWED_RUNTIME_BASE.encode("ascii")]
+            and git("rev-parse", source + "^{tree}").strip() == tree)
+    require(set(_raw_delta(PULL_REVIEWED_RUNTIME_BASE, base, git)) == PULL_REVIEWED_BRIDGE_PATHS)
+    require(_raw_delta(base, source, git) == {
+        PULL_REVIEWED_CUSTOMER_PATH: (PULL_REVIEWED_CUSTOMER_OLD, PULL_REVIEWED_CUSTOMER_NEW),
+    })
+    return "pos-customer-guest-status-a11y"
+
+
+REPOSITORY = "yiwssx/rcat-pos-system"
+REPOSITORY_ID = 1442358980
+OWNER_ID = 48784420
+REVIEWED_PR = 198
+OID = re.compile(r"[0-9a-f]{40}")
+
+
+def api_get(path):
+    # Public pinned repository metadata only; no new token or permissions.
+    from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+    class NoRedirect(HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+
+    opener = build_opener(NoRedirect())
+    with opener.open(Request("https://api.github.com/repos/" + REPOSITORY + path,
+                             headers={"Accept": "application/vnd.github+json",
+                                      "X-GitHub-Api-Version": "2022-11-28",
+                                      "User-Agent": "rcat-hda08-exact-publication"}),
+                     timeout=12) as reply:
+        data = reply.read(2097153)
+    require(0 < len(data) <= 2097152)
+    return json.loads(data)
+
+
+def reviewed_merge(env, source, start, now, git, api):
+    approved_head = env.get("PULL_PR_HEAD", "")
+    approved_tree = env.get("PULL_PR_TREE", "")
+    require(OID.fullmatch(approved_head) and OID.fullmatch(approved_tree)
+         and all(x != "0" * 40 for x in (approved_head, approved_tree))
+         and not env.get("PULL_EXACT_SOURCE", "") and not env.get("PULL_EXACT_TREE", "")
+         and api is not None)
+    pr = api("/pulls/" + str(REVIEWED_PR))
+    require(pr.get("number") == REVIEWED_PR and pr.get("state") == "closed"
+         and pr.get("merged") is True and pr.get("draft") is False
+         and pr.get("merge_commit_sha") == source
+         and (pr.get("merged_by") or {}).get("id") == OWNER_ID
+         and start <= utc_timestamp(pr.get("merged_at")) <= now)
+    head, base = pr.get("head") or {}, pr.get("base") or {}
+    require(head.get("sha") == approved_head and base.get("ref") == "main"
+         and all((ref.get("repo") or {}).get("id") == REPOSITORY_ID
+                 and (ref.get("repo") or {}).get("full_name") == REPOSITORY
+                 and (ref.get("repo") or {}).get("private") is False
+                 for ref in (head, base)))
+    reviewed = api("/git/commits/" + approved_head)
+    require(reviewed.get("sha") == approved_head
+         and (reviewed.get("tree") or {}).get("sha") == approved_tree)
+    require(git("rev-parse", source + "^{tree}").strip() == approved_tree.encode())
+    require(api("/git/ref/heads/main")["object"]["sha"] == source)
+
+
+def verify_pull_delta(env, base, source, git, *, now=None, api=None):
+    if any(env.get(k, "") for k in ("PULL_PR_HEAD", "PULL_PR_TREE")):
+        now = datetime.now(timezone.utc) if now is None else now
+        reviewed_merge(env, source, utc_timestamp(env["PULL_ISSUED_AT"]), now, git,
+                       api_get if api is None else api)
+        return pull_exact_customer_delta(base, source,
+                                         (source.encode(), env["PULL_PR_TREE"].encode()), git)
+    pins = _exact_pins(env)
+    if pins is not None:
+        return pull_exact_customer_delta(base, source, pins, git)
+    return pull_delta(base, source, git)
+
 
 def pull_context(env, event, *, now=None):
     now = datetime.now(timezone.utc) if now is None else now
@@ -113,6 +228,7 @@ def pull_context(env, event, *, now=None):
             and event.get("repository", {}).get("id") == 1442358980
             and event.get("repository", {}).get("private") is False
             and event.get("sender", {}).get("id") == 48784420)
+    _exact_pins(env)
     return base, source
 
 
@@ -201,7 +317,7 @@ def pull_gate(env):
     def api(path):
         return json.loads(command(["gh", "api", path]))
     try:
-        pull_delta(base, source, git)
+        verify_pull_delta(env, base, source, git)
     except (ValueError, UnicodeError):
         # A noneligible main change remains ordinary CI, not a release.
         print("eligible=false")
@@ -214,6 +330,7 @@ def pull_gate(env):
             break
         require(time.monotonic() < deadline)
         time.sleep(20)
+    verify_pull_delta(env, base, source, git)
     print("eligible=true")
 
 
@@ -224,6 +341,15 @@ if __name__ == "__main__":
         pull_gate(os.environ)
     elif sys.argv[1:] == ["pull-context"]:
         pull_context(os.environ,pull_event(os.environ))
+    elif sys.argv[1:] == ["pull-recheck"]:
+        import subprocess
+
+        def git(*args):
+            return subprocess.check_output(["git", "--no-replace-objects", *args],
+                                           stdin=subprocess.DEVNULL, timeout=30)
+        env = os.environ
+        base, source = pull_context(env, pull_event(env))
+        verify_pull_delta(env, base, source, git)
     elif sys.argv[1:] == ["manifest"]:
         print(json.dumps(manifest(os.environ), sort_keys=True, separators=(",", ":")))
     else:
