@@ -177,7 +177,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Check exact effective CSS delta and required push CI
+      - name: Check exact reviewed delta and required push CI
         id: pull
         env:
           GH_TOKEN: ${{ github.token }}
@@ -185,6 +185,10 @@ jobs:
           PULL_BASE: ${{ vars.RCAT_POS_PULL_BASE }}
           PULL_ISSUED_AT: ${{ vars.RCAT_POS_PULL_ISSUED_AT }}
           PULL_EXPIRES_AT: ${{ vars.RCAT_POS_PULL_EXPIRES_AT }}
+          PULL_EXACT_SOURCE: ${{ vars.RCAT_POS_PULL_EXACT_SOURCE }}
+          PULL_EXACT_TREE: ${{ vars.RCAT_POS_PULL_EXACT_TREE }}
+          PULL_PR_HEAD: ${{ vars.RCAT_POS_PULL_PR_HEAD }}
+          PULL_PR_TREE: ${{ vars.RCAT_POS_PULL_PR_TREE }}
         run: python3 scripts/ops/hda08-publisher-guard.py pull-gate >> "$GITHUB_OUTPUT"
 
   signed-release:
@@ -240,7 +244,11 @@ jobs:
           PULL_BASE: ${{ vars.RCAT_POS_PULL_BASE }}
           PULL_ISSUED_AT: ${{ vars.RCAT_POS_PULL_ISSUED_AT }}
           PULL_EXPIRES_AT: ${{ vars.RCAT_POS_PULL_EXPIRES_AT }}
-        run: python3 scripts/ops/hda08-publisher-guard.py pull-context
+          PULL_EXACT_SOURCE: ${{ vars.RCAT_POS_PULL_EXACT_SOURCE }}
+          PULL_EXACT_TREE: ${{ vars.RCAT_POS_PULL_EXACT_TREE }}
+          PULL_PR_HEAD: ${{ vars.RCAT_POS_PULL_PR_HEAD }}
+          PULL_PR_TREE: ${{ vars.RCAT_POS_PULL_PR_TREE }}
+        run: python3 scripts/ops/hda08-publisher-guard.py pull-recheck
       - name: Reject unbound or repeated autonomous dispatch
         if: github.event_name == 'workflow_dispatch' && github.actor != 'yiwssx'
         shell: bash
