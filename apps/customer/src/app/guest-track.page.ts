@@ -56,6 +56,11 @@ const TRACK_INTERVAL_MS = 15_000;
       >
         เลือกออเดอร์เดิมเพื่อดูสถานะ ชำระเงิน หรือส่งสลิป โดยไม่ต้องสั่งใหม่
       </p>
+      <p class="sr-only" role="status" aria-atomic="true">
+        @if (status(); as current) {
+          สถานะออเดอร์ {{ statusLabel[current.status] }}
+        }
+      </p>
       @if (!online()) {
         <p
           class="guest-warning rounded-xl bg-preparing p-3 text-sm leading-6 text-preparing-foreground"
