@@ -140,7 +140,65 @@ def pull_exact_customer_delta(base, source, pins, git):
     return "pos-customer-guest-status-a11y"
 
 
-def verify_pull_delta(env, base, source, git):
+REPOSITORY = "yiwssx/rcat-pos-system"
+REPOSITORY_ID = 1442358980
+OWNER_ID = 48784420
+REVIEWED_PR = 198
+OID = re.compile(r"[0-9a-f]{40}")
+
+
+def api_get(path):
+    # Public pinned repository metadata only; no new token or permissions.
+    from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+    class NoRedirect(HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+
+    opener = build_opener(NoRedirect())
+    with opener.open(Request("https://api.github.com/repos/" + REPOSITORY + path,
+                             headers={"Accept": "application/vnd.github+json",
+                                      "X-GitHub-Api-Version": "2022-11-28",
+                                      "User-Agent": "rcat-hda08-exact-publication"}),
+                     timeout=12) as reply:
+        data = reply.read(2097153)
+    require(0 < len(data) <= 2097152)
+    return json.loads(data)
+
+
+def reviewed_merge(env, source, start, now, git, api):
+    approved_head = env.get("PULL_PR_HEAD", "")
+    approved_tree = env.get("PULL_PR_TREE", "")
+    require(OID.fullmatch(approved_head) and OID.fullmatch(approved_tree)
+         and all(x != "0" * 40 for x in (approved_head, approved_tree))
+         and not env.get("PULL_EXACT_SOURCE", "") and not env.get("PULL_EXACT_TREE", "")
+         and api is not None)
+    pr = api("/pulls/" + str(REVIEWED_PR))
+    require(pr.get("number") == REVIEWED_PR and pr.get("state") == "closed"
+         and pr.get("merged") is True and pr.get("draft") is False
+         and pr.get("merge_commit_sha") == source
+         and (pr.get("merged_by") or {}).get("id") == OWNER_ID
+         and start <= utc_timestamp(pr.get("merged_at")) <= now)
+    head, base = pr.get("head") or {}, pr.get("base") or {}
+    require(head.get("sha") == approved_head and base.get("ref") == "main"
+         and all((ref.get("repo") or {}).get("id") == REPOSITORY_ID
+                 and (ref.get("repo") or {}).get("full_name") == REPOSITORY
+                 and (ref.get("repo") or {}).get("private") is False
+                 for ref in (head, base)))
+    reviewed = api("/git/commits/" + approved_head)
+    require(reviewed.get("sha") == approved_head
+         and (reviewed.get("tree") or {}).get("sha") == approved_tree)
+    require(git("rev-parse", source + "^{tree}").strip() == approved_tree.encode())
+    require(api("/git/ref/heads/main")["object"]["sha"] == source)
+
+
+def verify_pull_delta(env, base, source, git, *, now=None, api=None):
+    if any(env.get(k, "") for k in ("PULL_PR_HEAD", "PULL_PR_TREE")):
+        now = datetime.now(timezone.utc) if now is None else now
+        reviewed_merge(env, source, utc_timestamp(env["PULL_ISSUED_AT"]), now, git,
+                       api_get if api is None else api)
+        return pull_exact_customer_delta(base, source,
+                                         (source.encode(), env["PULL_PR_TREE"].encode()), git)
     pins = _exact_pins(env)
     if pins is not None:
         return pull_exact_customer_delta(base, source, pins, git)
@@ -272,6 +330,7 @@ def pull_gate(env):
             break
         require(time.monotonic() < deadline)
         time.sleep(20)
+    verify_pull_delta(env, base, source, git)
     print("eligible=true")
 
 
