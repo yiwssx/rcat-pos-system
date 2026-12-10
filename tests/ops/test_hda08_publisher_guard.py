@@ -149,6 +149,60 @@ class PullGuardTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             G["pull_delta"]("a"*40, "b"*40, git)
 
+    def test_exact_customer_mode_requires_both_pins_and_existing_owner_checks(self):
+        setup = dict(self.env, PULL_EXACT_SOURCE="b"*40, PULL_EXACT_TREE="c"*40)
+        self.assertEqual(G["pull_context"](setup,self.event,now=self.now),("a"*40,"b"*40))
+        for change in (dict(PULL_EXACT_SOURCE=""), dict(PULL_EXACT_TREE=""),
+                       dict(PULL_EXACT_SOURCE="d"*40), dict(PULL_EXACT_TREE="not a tree"),
+                       dict(PULL_ENABLED="false"), dict(GITHUB_RUN_ATTEMPT="2")):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                G["pull_context"](dict(setup,**change),self.event,now=self.now)
+
+    def test_exact_customer_dual_commit_path_tree_blob_binding(self):
+        bridge, final, tree, old = "a"*40, "b"*40, "c"*40, G["PULL_REVIEWED_RUNTIME_BASE"]
+        setup = dict(self.env, PULL_EXACT_SOURCE=final, PULL_EXACT_TREE=tree)
+        front = G["PULL_REVIEWED_CUSTOMER_PATH"]
+        old_blob, new_blob = G["PULL_REVIEWED_CUSTOMER_OLD"], G["PULL_REVIEWED_CUSTOMER_NEW"]
+        def row(path, pair, mode=b"100644 100644"):
+            return b":" + mode + b" " + b" ".join(pair) + b" M\0" + path + b"\0"
+        bridge_rows = b"".join(row(x,(b"d"*40,b"e"*40))
+                               for x in sorted(G["PULL_REVIEWED_BRIDGE_PATHS"]))
+        source_row = row(front,(old_blob,new_blob))
+        def fixture(*args):
+            if args[:1] == ("diff-tree",):
+                return bridge_rows if args[-3] == old else source_row
+            return {
+                ("rev-parse", "HEAD"): final.encode(),
+                ("status", "--porcelain"): b"",
+                ("rev-list", "--parents", "-n", "1", final): (final+" "+bridge).encode(),
+                ("rev-list", "--parents", "-n", "1", bridge): (bridge+" "+old).encode(),
+                ("rev-parse", final+"^{tree}"): tree.encode(),
+            }[args]
+        f = G["verify_pull_delta"]
+        self.assertEqual(f(setup,bridge,final,fixture), "pos-customer-guest-status-a11y")
+        for args, replacement in (
+            (("status", "--porcelain"), b"M secrets\n"),
+            (("rev-list", "--parents", "-n", "1", final), (final+" "+bridge+" "+"f"*40).encode()),
+            (("rev-list", "--parents", "-n", "1", bridge), (bridge+" "+"f"*40).encode()),
+            (("rev-parse", final+"^{tree}"), b"f"*40),
+        ):
+            g = lambda *a: replacement if a == args else fixture(*a)
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                f(setup,bridge,final,g)
+        for extra in (row(b"apps/api/x",(old_blob,new_blob)),
+                      row(b"apps/merchant/x",(old_blob,new_blob)),
+                      row(front,(old_blob,new_blob))):
+            def g(*a):
+                return source_row+extra if a[:1] == ("diff-tree",) and a[-3] == bridge else fixture(*a)
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                f(setup,bridge,final,g)
+        for modified in (row(front,(old_blob,b"f"*40)),row(front,(old_blob,new_blob),b"100644 100755"),
+                         row(b"apps/customer/src/app/other.ts",(old_blob,new_blob))):
+            def g(*a):
+                return modified if a[:1] == ("diff-tree",) and a[-3] == bridge else fixture(*a)
+            with self.subTest(modified=modified), self.assertRaises(ValueError):
+                f(setup,bridge,final,g)
+
     def test_exact_required_ci_not_inferred_from_run_alone(self):
         source="b"*40
         repo={"id":1442358980,"private":False}
