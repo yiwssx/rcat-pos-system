@@ -107,7 +107,9 @@ class PullGuardTests(unittest.TestCase):
         before=b":root {\n  --radius: 0.5rem;\n}\n"
         after=before.replace(b"0.5rem",b"0.75rem")
         self.assertEqual(G["pull_tokens"](before,after),["radius"])
-        for rejected in (before,before.replace(b"0.5rem",b"1.1rem"),after+b"body{}\n",
+        for rejected in (before,before.replace(b"0.5rem",b"0.500rem"),
+                         before.replace(b"0.5rem",b"1.000000000000000001rem"),
+                         before.replace(b"0.5rem",b"1.1rem"),after+b"body{}\n",
                          after.replace(b":root",b"body")):
             with self.assertRaises(ValueError):
                 G["pull_tokens"](before,rejected)
@@ -135,6 +137,8 @@ class PullGuardTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 G["pull_tokens"](before, denied)
         def git(*args):
+            if args[0] == "rev-list":
+                return b"b"*40+b" "+b"a"*40
             if args[0] == "rev-parse":
                 return (("a" if args[1] == "HEAD^1" else "b") * 40).encode() + b"\n"
             if args[0] == "status":
@@ -145,6 +149,8 @@ class PullGuardTests(unittest.TestCase):
                 return before if args[-1] == "1"*40 else after
             raise AssertionError(args)
         self.assertEqual(G["pull_delta"]("a"*40, "b"*40, git), ["radius"])
+        with self.assertRaises(ValueError):
+            G["pull_delta"]("a"*40,"b"*40,lambda *args:git(*args)+(b" "+b"d"*40 if args[0]=="rev-list" else b""))
         path = "libs/ui/src/pos-tokens.css"
         with self.assertRaises(ValueError):
             G["pull_delta"]("a"*40, "b"*40, git)

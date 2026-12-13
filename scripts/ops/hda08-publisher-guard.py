@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import os
 import re
+from decimal import Decimal
 import sys
 
 COMPONENTS = ("api", "customer", "merchant", "admin")
@@ -250,7 +251,8 @@ def pull_tokens(old, new):
         require(sum(PULL_TOKEN.fullmatch(x.rstrip("\n")) is not None
                     and PULL_TOKEN.fullmatch(x.rstrip("\n"))[1] == name for x in before) == 1)
         lo, hi = PULL_BOUNDS[name]
-        require(lo <= float(n[2]) <= hi)
+        require(old.count(b"--radius:") == 1 and lo <= Decimal(n[2]) <= hi
+                and Decimal(m[2]) != Decimal(n[2]))
         changed.add(name)
     require(bool(changed))
     return sorted(changed)
@@ -260,6 +262,7 @@ def pull_delta(base, source, git):
     # git is the fixed runner command below, not an issue-supplied shell.
     require(git("rev-parse", "HEAD").strip() == source.encode("ascii")
             and git("rev-parse", "HEAD^1").strip() == base.encode("ascii")
+            and git("rev-list","--parents","-n","1",source).split()==[source.encode(),base.encode()]
             and git("status", "--porcelain") == b"")
     rows = git("diff-tree", "--no-commit-id", "--raw", "-r", "-z",
                "--no-renames", "--no-abbrev", base, source, "--").split(b"\0")
