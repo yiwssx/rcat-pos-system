@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import os
 import re
+from decimal import Decimal
 import sys
 
 COMPONENTS = ("api", "customer", "merchant", "admin")
@@ -166,15 +167,43 @@ def api_get(path):
     return json.loads(data)
 
 
-def reviewed_merge(env, source, start, now, git, api):
+def reviewed_main(anchor, base, source, start, now, git, api):
+    """Explicit opt-in only. Check every edge since the approved main anchor."""
+    require(all(OID.fullmatch(v) and v != "0"*40 for v in (anchor, base, source)))
+    history = git("rev-list", "--reverse", "--parents", anchor+".."+source).splitlines()
+    previous = anchor
+    for line in history:
+        edge = line.split()
+        require(len(edge) == 2 and edge[1] == previous.encode())
+        child = edge[0].decode("ascii")
+        require(OID.fullmatch(child) and child != previous)
+        rows = git("diff-tree", "--no-commit-id", "--raw", "-r", "-z",
+                   "--no-renames", "--no-abbrev", previous, child, "--").split(b"\0")
+        require(len(rows) == 3 and rows[1:] == [PULL_PATH.encode(), b""])
+        pair = re.fullmatch(rb":100644 100644 ([0-9a-f]{40}) ([0-9a-f]{40}) M", rows[0])
+        require(pair is not None and pair[1] != pair[2])
+        pull_tokens(*(git("cat-file", "blob", oid.decode()) for oid in pair.groups()))
+        matches = api("/commits/"+child+"/pulls?per_page=100")
+        require(type(matches) is list and len(matches) == 1)
+        number = matches[0]["number"]
+        require(type(number) is int and number > 0)
+        pins = dict(PULL_PR_HEAD=matches[0]["head"]["sha"],
+                    PULL_PR_TREE=git("rev-parse", child+"^{tree}").strip().decode("ascii"))
+        reviewed_merge(pins, child, start, now, git, api, number=number, current=source)
+        previous = child
+    require(history and history[-1].split() == [source.encode(), base.encode()])
+    return len(history)
+
+
+def reviewed_merge(env, source, start, now, git, api, *, number=REVIEWED_PR, current=None):
     approved_head = env.get("PULL_PR_HEAD", "")
     approved_tree = env.get("PULL_PR_TREE", "")
     require(OID.fullmatch(approved_head) and OID.fullmatch(approved_tree)
          and all(x != "0" * 40 for x in (approved_head, approved_tree))
          and not env.get("PULL_EXACT_SOURCE", "") and not env.get("PULL_EXACT_TREE", "")
          and api is not None)
-    pr = api("/pulls/" + str(REVIEWED_PR))
-    require(pr.get("number") == REVIEWED_PR and pr.get("state") == "closed"
+    pr = api("/pulls/" + str(number))
+    require(pr.get("number") == number and pr.get("state") == "closed"
          and pr.get("merged") is True and pr.get("draft") is False
          and pr.get("merge_commit_sha") == source
          and (pr.get("merged_by") or {}).get("id") == OWNER_ID
@@ -189,10 +218,15 @@ def reviewed_merge(env, source, start, now, git, api):
     require(reviewed.get("sha") == approved_head
          and (reviewed.get("tree") or {}).get("sha") == approved_tree)
     require(git("rev-parse", source + "^{tree}").strip() == approved_tree.encode())
-    require(api("/git/ref/heads/main")["object"]["sha"] == source)
+    require(api("/git/ref/heads/main")["object"]["sha"] == (current or source))
 
 
 def verify_pull_delta(env, base, source, git, *, now=None, api=None):
+    if env.get("PULL_BASE", "").startswith("reviewed-main:"):
+        require(not any(env.get(k) for k in ('PULL_EXACT_SOURCE', 'PULL_EXACT_TREE', 'PULL_PR_HEAD', 'PULL_PR_TREE')))
+        now = datetime.now(timezone.utc) if now is None else now
+        reviewed_main(env["PULL_BASE"].split(":", 1)[1], base, source,
+                      utc_timestamp(env["PULL_ISSUED_AT"]), now, git, api or api_get)
     if any(env.get(k, "") for k in ("PULL_PR_HEAD", "PULL_PR_TREE")):
         now = datetime.now(timezone.utc) if now is None else now
         reviewed_merge(env, source, utc_timestamp(env["PULL_ISSUED_AT"]), now, git,
@@ -210,6 +244,9 @@ def pull_context(env, event, *, now=None):
     start = utc_timestamp(env.get("PULL_ISSUED_AT", ""))
     end = utc_timestamp(env.get("PULL_EXPIRES_AT", ""))
     base, source = env.get("PULL_BASE", ""), env.get("GITHUB_SHA", "")
+    if base.startswith("reviewed-main:"):
+        require(OID.fullmatch(base.split(":", 1)[1]))
+        base = event["before"]
     require(start <= now < end <= start + timedelta(days=30)
             and env.get("PULL_ENABLED") == "true"
             and env.get("GITHUB_REPOSITORY") == "yiwssx/rcat-pos-system"
@@ -250,7 +287,8 @@ def pull_tokens(old, new):
         require(sum(PULL_TOKEN.fullmatch(x.rstrip("\n")) is not None
                     and PULL_TOKEN.fullmatch(x.rstrip("\n"))[1] == name for x in before) == 1)
         lo, hi = PULL_BOUNDS[name]
-        require(lo <= float(n[2]) <= hi)
+        require(old.count(b"--radius:") == 1 and lo <= Decimal(n[2]) <= hi
+                and Decimal(m[2]) != Decimal(n[2]))
         changed.add(name)
     require(bool(changed))
     return sorted(changed)
@@ -260,6 +298,7 @@ def pull_delta(base, source, git):
     # git is the fixed runner command below, not an issue-supplied shell.
     require(git("rev-parse", "HEAD").strip() == source.encode("ascii")
             and git("rev-parse", "HEAD^1").strip() == base.encode("ascii")
+            and git("rev-list","--parents","-n","1",source).split()==[source.encode(),base.encode()]
             and git("status", "--porcelain") == b"")
     rows = git("diff-tree", "--no-commit-id", "--raw", "-r", "-z",
                "--no-renames", "--no-abbrev", base, source, "--").split(b"\0")

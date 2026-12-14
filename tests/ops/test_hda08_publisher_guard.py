@@ -107,7 +107,9 @@ class PullGuardTests(unittest.TestCase):
         before=b":root {\n  --radius: 0.5rem;\n}\n"
         after=before.replace(b"0.5rem",b"0.75rem")
         self.assertEqual(G["pull_tokens"](before,after),["radius"])
-        for rejected in (before,before.replace(b"0.5rem",b"1.1rem"),after+b"body{}\n",
+        for rejected in (before,before.replace(b"0.5rem",b"0.500rem"),
+                         before.replace(b"0.5rem",b"1.000000000000000001rem"),
+                         before.replace(b"0.5rem",b"1.1rem"),after+b"body{}\n",
                          after.replace(b":root",b"body")):
             with self.assertRaises(ValueError):
                 G["pull_tokens"](before,rejected)
@@ -135,6 +137,8 @@ class PullGuardTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 G["pull_tokens"](before, denied)
         def git(*args):
+            if args[0] == "rev-list":
+                return b"b"*40+b" "+b"a"*40
             if args[0] == "rev-parse":
                 return (("a" if args[1] == "HEAD^1" else "b") * 40).encode() + b"\n"
             if args[0] == "status":
@@ -145,6 +149,8 @@ class PullGuardTests(unittest.TestCase):
                 return before if args[-1] == "1"*40 else after
             raise AssertionError(args)
         self.assertEqual(G["pull_delta"]("a"*40, "b"*40, git), ["radius"])
+        with self.assertRaises(ValueError):
+            G["pull_delta"]("a"*40,"b"*40,lambda *args:git(*args)+(b" "+b"d"*40 if args[0]=="rev-list" else b""))
         path = "libs/ui/src/pos-tokens.css"
         with self.assertRaises(ValueError):
             G["pull_delta"]("a"*40, "b"*40, git)
@@ -265,3 +271,46 @@ class SquashProofTests(unittest.TestCase):
                        dict(PULL_EXACT_SOURCE=final), dict(PULL_EXACT_TREE=tree)):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 G["reviewed_merge"](dict(env,**change),final,start,now,git,None)
+
+
+class ReviewedMainTests(unittest.TestCase):
+    def test_two_releases_bind_history_and_owner_merge(self):
+        from datetime import datetime, timezone
+        start = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        now = datetime(2026, 12, 2, tzinfo=timezone.utc)
+        anchor, prior, source, head, tree = (x*40 for x in "12345")
+        history = f"{prior} {anchor}\n{source} {prior}\n".encode()
+        rows = b":100644 100644 "+b"6"*40+b" "+b"7"*40+b" M\0"+G["PULL_PATH"].encode()+b"\0"
+        repo = dict(id=G["REPOSITORY_ID"], full_name=G["REPOSITORY"], private=False)
+        pr = dict(number=71, state="closed", merged=True, draft=False,
+                  merged_at="2026-12-01T03:00:00Z", merged_by={"id":48784420},
+                  head=dict(sha=head,repo=repo), base=dict(ref="main",repo=repo),
+                  merge_commit_sha=source)
+        earlier = dict(pr,number=70,merge_commit_sha=prior,head=dict(sha="8"*40,repo=repo))
+        api = {"/commits/"+prior+"/pulls?per_page=100":[earlier], "/pulls/70":earlier,
+               "/git/commits/"+"8"*40:dict(sha="8"*40,tree=dict(sha=tree)),
+               "/commits/"+source+"/pulls?per_page=100":[pr], "/pulls/71":pr,
+               "/git/commits/"+head:dict(sha=head,tree=dict(sha=tree)),
+               "/git/ref/heads/main":dict(object=dict(sha=source))}
+        def check(chain=history, change=rows):
+            def git(*args):
+                if args[0]=="rev-list":
+                    return chain
+                if args[0]=="rev-parse":
+                    return tree.encode()
+                if args[0]=="cat-file":
+                    return b"  --radius: 0.75rem;\n" if args[-1]=="6"*40 else b"  --radius: 0.8rem;\n"
+                return change
+            return G["reviewed_main"](anchor,prior,source,start,now,git,api.__getitem__)
+        self.assertEqual(check(),2)
+        for bad in (dict(chain=history.splitlines()[1]),dict(change=rows+rows),
+                    dict(chain=history.replace(anchor.encode(),head.encode()))):
+            with self.assertRaises(ValueError):
+                check(**bad)
+        earlier["merged_by"]={"id":1}
+        with self.assertRaises(ValueError):
+            check()
+        earlier["merged_by"]=pr["merged_by"]
+        pr["merged_by"]={"id":1}
+        with self.assertRaises(ValueError):
+            check()
