@@ -149,7 +149,10 @@ OID = re.compile(r"[0-9a-f]{40}")
 
 
 def api_get(path):
-    # Public pinned repository metadata only; no new token or permissions.
+    # Authenticate fixed public repository reads with the existing job token.
+    # Never fall back to anonymous reads or follow redirects.
+    token = os.environ.get("GH_TOKEN", "")
+    require(bool(token) and token.strip() == token)
     from urllib.request import HTTPRedirectHandler, Request, build_opener
 
     class NoRedirect(HTTPRedirectHandler):
@@ -159,6 +162,7 @@ def api_get(path):
     opener = build_opener(NoRedirect())
     with opener.open(Request("https://api.github.com/repos/" + REPOSITORY + path,
                              headers={"Accept": "application/vnd.github+json",
+                                       "Authorization": "Bearer " + token,
                                       "X-GitHub-Api-Version": "2022-11-28",
                                       "User-Agent": "rcat-hda08-exact-publication"}),
                      timeout=12) as reply:

@@ -240,6 +240,7 @@ jobs:
       - name: Recheck native publisher window before any registry write
         if: github.event_name == 'push'
         env:
+          GH_TOKEN: ${{ github.token }}
           PULL_ENABLED: ${{ vars.RCAT_POS_PULL_ENABLED }}
           PULL_BASE: ${{ vars.RCAT_POS_PULL_BASE }}
           PULL_ISSUED_AT: ${{ vars.RCAT_POS_PULL_ISSUED_AT }}
