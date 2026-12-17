@@ -3,8 +3,49 @@ import runpy
 import subprocess
 from pathlib import Path
 import unittest
+from unittest.mock import patch
+from urllib.error import HTTPError
 
 G = runpy.run_path(str(Path(__file__).resolve().parents[2] / "scripts/ops/hda08-publisher-guard.py"))
+
+
+class PublisherApiTests(unittest.TestCase):
+    def test_authenticated_fixed_repository_read(self):
+        with patch.dict("os.environ", {"GH_TOKEN": "fixture-token"}, clear=True), \
+             patch("urllib.request.build_opener") as builder:
+            opener = builder.return_value
+            opener.open.return_value.__enter__.return_value.read.return_value = b"[]"
+            self.assertEqual(G["api_get"]("/commits/" + "a"*40 + "/pulls?per_page=100"), [])
+            request = opener.open.call_args.args[0]
+            self.assertEqual(request.full_url,
+                "https://api.github.com/repos/yiwssx/rcat-pos-system/commits/" + "a"*40 + "/pulls?per_page=100")
+            self.assertEqual(request.get_header("Authorization"), "Bearer fixture-token")
+            self.assertEqual(opener.open.call_args.kwargs["timeout"], 12)
+            self.assertIsNone(builder.call_args.args[0].redirect_request(None, None, 302, "", {}, "https://example.invalid"))
+
+    def test_missing_token_refuses_before_network(self):
+        for token in ("", " fixture-token"):
+            with self.subTest(token=token), patch.dict("os.environ", {"GH_TOKEN": token}, clear=True), \
+                 patch("urllib.request.build_opener") as builder:
+                with self.assertRaises(ValueError):
+                    G["api_get"]("/pulls/201")
+                builder.assert_not_called()
+
+    def test_rate_limit_refuses_without_anonymous_fallback(self):
+        with patch.dict("os.environ", {"GH_TOKEN": "fixture-token"}, clear=True), \
+             patch("urllib.request.build_opener") as builder:
+            opener = builder.return_value
+            opener.open.side_effect = HTTPError("https://api.github.com", 403, "rate limit exceeded", {}, None)
+            with self.assertRaises(HTTPError):
+                G["api_get"]("/pulls/201")
+            opener.open.assert_called_once()
+
+    def test_recheck_receives_existing_job_token(self):
+        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/onprem-staging.yml").read_text()
+        step = workflow.split("      - name: Recheck native publisher window before any registry write\n", 1)[1]
+        step = step.split("      - name:", 1)[0]
+        self.assertIn("GH_TOKEN: ${{ github.token }}", step)
+        self.assertIn("run: python3 scripts/ops/hda08-publisher-guard.py pull-recheck", step)
 
 
 class GuardTests(unittest.TestCase):
