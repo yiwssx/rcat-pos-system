@@ -225,6 +225,36 @@ def reviewed_merge(env, source, start, now, git, api, *, number=REVIEWED_PR, cur
     require(api("/git/ref/heads/main")["object"]["sha"] == (current or source))
 
 
+REPAIR_ANCHOR = "729512d9034b6321d337bdfd671e939f5a1a8752"
+REPAIR_PRODUCT = "95c77c9fd924ee310b48853dae547110958b7f60"
+REPAIR_BASE = "5fe1f81b4ba619879984ca6ec8090e99b5f37e6f"
+REPAIR_BASE_TREE = "08c363ecc95993a43b300df5941002159f7a9f21"
+REPAIR_TOOLING = {
+    b"scripts/ops/hda08-publisher-guard.py",
+    b"tests/ops/test_hda08_publisher_guard.py",
+}
+
+
+def reviewed_publication_repair(env, base, source, start, now, git, api):
+    """One exact reviewed retry via a genuine publisher repair main push."""
+    require(base == env["PULL_BASE"] == REPAIR_BASE)
+    require(git("rev-parse", "HEAD").strip() == source.encode("ascii")
+            and git("status", "--porcelain") == b""
+            and git("rev-parse", base + "^{tree}").strip() == REPAIR_BASE_TREE.encode("ascii"))
+    for parent, child in ((REPAIR_ANCHOR, REPAIR_PRODUCT), (REPAIR_PRODUCT, base), (base, source)):
+        require(git("rev-list", "--parents", "-n", "1", child).split()
+                == [child.encode("ascii"), parent.encode("ascii")])
+    result = pull_delta(REPAIR_ANCHOR, REPAIR_PRODUCT, git)
+    require(set(_raw_delta(REPAIR_PRODUCT, base, git)) == REPAIR_TOOLING | {WORKFLOW.encode("ascii")}
+            and set(_raw_delta(base, source, git)) == REPAIR_TOOLING)
+    refs = api("/commits/" + source + "/pulls?per_page=100")
+    require(type(refs) is list and len(refs) == 1 and type(refs[0]) is dict)
+    number = refs[0].get("number")
+    require(type(number) is int and number > 0)
+    reviewed_merge(env, source, start, now, git, api, number=number)
+    return result
+
+
 def verify_pull_delta(env, base, source, git, *, now=None, api=None):
     if env.get("PULL_BASE", "").startswith("reviewed-main:"):
         require(not any(env.get(k) for k in ('PULL_EXACT_SOURCE', 'PULL_EXACT_TREE', 'PULL_PR_HEAD', 'PULL_PR_TREE')))
@@ -233,8 +263,11 @@ def verify_pull_delta(env, base, source, git, *, now=None, api=None):
                       utc_timestamp(env["PULL_ISSUED_AT"]), now, git, api or api_get)
     if any(env.get(k, "") for k in ("PULL_PR_HEAD", "PULL_PR_TREE")):
         now = datetime.now(timezone.utc) if now is None else now
-        reviewed_merge(env, source, utc_timestamp(env["PULL_ISSUED_AT"]), now, git,
-                       api_get if api is None else api)
+        start = utc_timestamp(env["PULL_ISSUED_AT"])
+        api = api_get if api is None else api
+        if base == env.get("PULL_BASE") == REPAIR_BASE:
+            return reviewed_publication_repair(env, base, source, start, now, git, api)
+        reviewed_merge(env, source, start, now, git, api)
         return pull_exact_customer_delta(base, source,
                                          (source.encode(), env["PULL_PR_TREE"].encode()), git)
     pins = _exact_pins(env)
