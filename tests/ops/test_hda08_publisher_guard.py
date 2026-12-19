@@ -376,7 +376,8 @@ class ReviewedPublicationRepairTests(unittest.TestCase):
             "/git/ref/heads/main": {"object": {"sha": src}},
         }.__getitem__)
         tooling = G["REPAIR_TOOLING"]
-        actual_rows = {(p,b): dict.fromkeys(tooling | {G["WORKFLOW"].encode()}),
+        actual_rows = {(a,p): {G["PULL_PATH"].encode(): (b"d"*40,b"e"*40)},
+                       (p,b): dict.fromkeys(tooling | {G["WORKFLOW"].encode()}),
                        (b,src): dict.fromkeys(tooling)}
         parents = {p: a, b: p, src: b}
 
@@ -389,13 +390,17 @@ class ReviewedPublicationRepairTests(unittest.TestCase):
                 return G["REPAIR_BASE_TREE"].encode()
             if args == ("rev-parse", src + "^{tree}"):
                 return tree.encode()
+            if args[:2] == ("cat-file", "blob"):
+                return b"fixture"
             assert args[:3] == ("rev-list", "--parents", "-n")
             return (args[-1] + " " + parents[args[-1]]).encode()
 
         fn = G["verify_pull_delta"]
-        with patch.dict(fn.__globals__, {"pull_delta": Mock(return_value=1),
+        with patch.dict(fn.__globals__, {"pull_tokens": Mock(return_value=1),
                                          "_raw_delta": lambda l,r,_git: actual_rows[l,r]}):
             self.assertEqual(fn(env, b, src, git, now=now, api=api), 1)
+            with self.assertRaises(ValueError):
+                fn(dict(env, PULL_PR_TREE="f"*40), b, src, git, now=now, api=api)
             pr["merged_by"] = {"id": 1}
             with self.assertRaises(ValueError):
                 fn(env, b, src, git, now=now, api=api)

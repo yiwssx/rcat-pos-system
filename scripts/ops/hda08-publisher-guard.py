@@ -244,7 +244,10 @@ def reviewed_publication_repair(env, base, source, start, now, git, api):
     for parent, child in ((REPAIR_ANCHOR, REPAIR_PRODUCT), (REPAIR_PRODUCT, base), (base, source)):
         require(git("rev-list", "--parents", "-n", "1", child).split()
                 == [child.encode("ascii"), parent.encode("ascii")])
-    result = pull_delta(REPAIR_ANCHOR, REPAIR_PRODUCT, git)
+    product = _raw_delta(REPAIR_ANCHOR, REPAIR_PRODUCT, git)
+    token_path = PULL_PATH.encode("ascii")
+    require(set(product) == {token_path})
+    result = pull_tokens(*(git("cat-file", "blob", oid.decode("ascii")) for oid in product[token_path]))
     require(set(_raw_delta(REPAIR_PRODUCT, base, git)) == REPAIR_TOOLING | {WORKFLOW.encode("ascii")}
             and set(_raw_delta(base, source, git)) == REPAIR_TOOLING)
     refs = api("/commits/" + source + "/pulls?per_page=100")
