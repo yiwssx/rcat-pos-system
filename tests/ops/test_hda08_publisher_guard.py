@@ -355,3 +355,60 @@ class ReviewedMainTests(unittest.TestCase):
         pr["merged_by"]={"id":1}
         with self.assertRaises(ValueError):
             check()
+
+class ReviewedPublicationRepairTests(unittest.TestCase):
+    def test_exact_owner_reviewed_repair_or_refuse(self):
+        from unittest.mock import Mock
+
+        a, p, b = (G[k] for k in ("REPAIR_ANCHOR", "REPAIR_PRODUCT", "REPAIR_BASE"))
+        src, head, tree = "a"*40, "b"*40, "c"*40
+        stamp = "2026-12-19T01:00:32Z"
+        now = datetime(2026, 12, 19, 9, tzinfo=timezone.utc)
+        env = {"PULL_BASE": b, "PULL_ISSUED_AT": stamp, "PULL_PR_HEAD": head,
+               "PULL_PR_TREE": tree, "GITHUB_SHA": src}
+        ref = {"id": G["REPOSITORY_ID"], "full_name": G["REPOSITORY"], "private": False}
+        pr = dict(number=999, state="closed", merged=True, draft=False, merge_commit_sha=src,
+                  merged_by={"id": G["OWNER_ID"]}, merged_at=stamp,
+                  head={"sha": head, "repo": ref}, base={"ref": "main", "repo": ref})
+        api = Mock(side_effect={
+            "/commits/" + src + "/pulls?per_page=100": [{"number": 999}],
+            "/pulls/999": pr, "/git/commits/" + head: {"sha": head, "tree": {"sha": tree}},
+            "/git/ref/heads/main": {"object": {"sha": src}},
+        }.__getitem__)
+        tooling = G["REPAIR_TOOLING"]
+        actual_rows = {(a,p): {G["PULL_PATH"].encode(): (b"d"*40,b"e"*40)},
+                       (p,b): dict.fromkeys(tooling | {G["WORKFLOW"].encode()}),
+                       (b,src): dict.fromkeys(tooling)}
+        parents = {p: a, b: p, src: b}
+
+        def git(*args):
+            if args == ("rev-parse", "HEAD"):
+                return src.encode()
+            if args == ("status", "--porcelain"):
+                return b""
+            if args == ("rev-parse", b + "^{tree}"):
+                return G["REPAIR_BASE_TREE"].encode()
+            if args == ("rev-parse", src + "^{tree}"):
+                return tree.encode()
+            if args[:2] == ("cat-file", "blob"):
+                return b"fixture"
+            assert args[:3] == ("rev-list", "--parents", "-n")
+            return (args[-1] + " " + parents[args[-1]]).encode()
+
+        fn = G["verify_pull_delta"]
+        with patch.dict(fn.__globals__, {"pull_tokens": Mock(return_value=1),
+                                         "_raw_delta": lambda l,r,_git: actual_rows[l,r]}):
+            self.assertEqual(fn(env, b, src, git, now=now, api=api), 1)
+            with self.assertRaises(ValueError):
+                fn(dict(env, PULL_PR_TREE="f"*40), b, src, git, now=now, api=api)
+            pr["merged_by"] = {"id": 1}
+            with self.assertRaises(ValueError):
+                fn(env, b, src, git, now=now, api=api)
+            pr["merged_by"] = {"id": G["OWNER_ID"]}
+            actual_rows[b,src][b"unexpected"] = None
+            with self.assertRaises(ValueError):
+                fn(env, b, src, git, now=now, api=api)
+            del actual_rows[b,src][b"unexpected"]
+            parents[src] = a
+            with self.assertRaises(ValueError):
+                fn(env, b, src, git, now=now, api=api)
