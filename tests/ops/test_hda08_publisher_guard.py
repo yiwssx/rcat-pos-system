@@ -412,3 +412,161 @@ class ReviewedPublicationRepairTests(unittest.TestCase):
             parents[src] = a
             with self.assertRaises(ValueError):
                 fn(env, b, src, git, now=now, api=api)
+
+class ReviewedProductTests(unittest.TestCase):
+    def test_real_git_two_successive_product_merges_and_protected_mixed_delta(self):
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                     "--no-replace-objects", *args], cwd=root, stderr=subprocess.DEVNULL
+                )
+
+            def put(path, value):
+                target = root / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(value, encoding="utf-8")
+
+            def commit(message):
+                git("add", ".")
+                git("commit", "-qm", message)
+                return git("rev-parse", "HEAD").strip().decode()
+
+            git("init", "-q")
+            report = "apps/merchant/src/app/operational-reports.page.ts"
+            help_view = "apps/customer/src/app/guest-help/receipt-guide.component.ts"
+            theme = G["PULL_PATH"]
+            put(report, "export const heading = 'รายงาน';\n")
+            put(theme, ":root {\n  --radius: 0.5rem;\n}\n")
+            anchor = commit("Accepted anchor")
+            put(report, "export const heading = 'รายงานออเดอร์ประจำวัน';\n")
+            put(help_view, "export const hint = 'รายการสั่งซื้อ';\n")
+            first = commit("Nonpayment report UI")
+            put(theme, ":root {\n  --radius: 0.5rem;\n  --shadow-elevation: none;\n}\n")
+            second = commit("Improve shared visual layout")
+            repo = dict(id=G["REPOSITORY_ID"], full_name=G["REPOSITORY"], private=False)
+            now = datetime(2026, 12, 20, 3, tzinfo=timezone.utc)
+            records = {"/git/ref/heads/main": {"object": {"sha": second}}}
+            for n, src in ((10, first), (11, second)):
+                head = str(n) * 20
+                tree = git("rev-parse", src + "^{tree}").strip().decode()
+                pr = dict(number=n, state="closed", merged=True, draft=False, merge_commit_sha=src,
+                          merged_at="2026-12-20T02:00:00Z", merged_by={"id": G["OWNER_ID"]},
+                          head={"sha": head, "repo": repo}, base={"ref": "main", "repo": repo})
+                records.update({
+                    "/commits/" + src + "/pulls?per_page=100": [pr],
+                    f"/pulls/{n}": pr,
+                    "/git/commits/" + head: {"sha": head, "tree": {"sha": tree}},
+                })
+            context = PullGuardTests()
+            context.setUp()
+            env = dict(context.env, PULL_BASE="reviewed-product:" + anchor, GITHUB_SHA=second)
+            event = dict(context.event, before=first, after=second)
+            self.assertEqual(G["pull_context"](env, event, now=now), (first, second))
+            self.assertEqual(G["pull_product_delta"](anchor, first, git), sorted([report.encode(), help_view.encode()]))
+            verify = G["verify_pull_delta"]
+            self.assertEqual(verify(env, first, second, git, now=now, api=records.__getitem__), [theme.encode()])
+            for bad in (dict(PULL_BASE="reviewed-main:" + anchor), dict(PULL_PR_HEAD="a"*40),
+                        dict(PULL_BASE="reviewed-product:" + first, PULL_PR_TREE="a"*40)):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    verify(dict(env, **bad), first, second, git, now=now, api=records.__getitem__)
+            for bad in (dict(GITHUB_RUN_ATTEMPT="2"), dict(PULL_EXPIRES_AT="2026-12-20T03:00:00Z")):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    G["pull_context"](dict(env, **bad), event, now=now)
+            for path, rec in (
+                ("/pulls/10", dict(records["/pulls/10"], merged_by={"id": 1})),
+                ("/pulls/11", dict(records["/pulls/11"], draft=True)),
+                ("/git/commits/" + "11"*20, {"sha": "11"*20, "tree": {"sha": "f"*40}}),
+                ("/git/ref/heads/main", {"object": {"sha": first}}),
+            ):
+                with self.subTest(record=path), self.assertRaises(ValueError):
+                    verify(env, first, second, git, now=now, api=dict(records, **{path: rec}).__getitem__)
+
+            # Run the exact workflow CLI with real Git and a fixed authenticated
+            # GitHub evidence fixture. Never call a registry or deployed host.
+            from contextlib import redirect_stdout
+            from io import StringIO
+            import json
+            import os
+            import sys
+            from tempfile import NamedTemporaryFile
+            from urllib.parse import urlsplit
+
+            api_prefix = "repos/" + G["REPOSITORY"] + "/"
+            ci_url = "actions/runs?head_sha=" + second + "&branch=main&event=push&per_page=100"
+            ci_runs = []
+            ci_records = {api_prefix + "git/ref/heads/main": records["/git/ref/heads/main"]}
+            for i, (workflow, name) in enumerate(G["PULL_CI"].items(), 1):
+                ci_runs.append(dict(workflow_id=workflow, id=i, head_sha=second, head_branch="main",
+                                    event="push", repository=repo, head_repository=repo,
+                                    status="completed", conclusion="success"))
+                ci_records[api_prefix + f"actions/runs/{i}/jobs?filter=latest&per_page=100"] = {
+                    "total_count": 1, "jobs": [dict(name=name, run_id=i, head_sha=second,
+                                                  status="completed", conclusion="success")],
+                }
+            ci_records[api_prefix + ci_url] = dict(total_count=len(ci_runs), workflow_runs=ci_runs)
+            actual_run = subprocess.run
+
+            def workflow_command(args, **kwargs):
+                if args[:2] == ["gh", "api"]:
+                    return subprocess.CompletedProcess(args, 0, json.dumps(ci_records[args[2]]).encode())
+                return actual_run(args, cwd=root, **kwargs)
+
+            def fetch(request, **_kwargs):
+                from io import BytesIO
+                url = urlsplit(request.full_url)
+                self.assertEqual(url.netloc, "api.github.com")
+                self.assertEqual(request.get_header("Authorization"), "Bearer fixture-token")
+                prefix = "/" + api_prefix.rstrip("/")
+                self.assertTrue(url.path.startswith(prefix + "/"))
+                path = url.path[len(prefix):] + ("?" + url.query if url.query else "")
+                return BytesIO(json.dumps(records[path]).encode())
+
+            class FixedClock(datetime):
+                @classmethod
+                def now(cls, _timezone=None):
+                    return now
+
+            cli = str(Path(__file__).resolve().parents[2] / "scripts/ops/hda08-publisher-guard.py")
+            with NamedTemporaryFile(mode="w", encoding="utf-8") as event_file:
+                json.dump(event, event_file)
+                event_file.flush()
+                out = StringIO()
+                cli_env = dict(env, GITHUB_EVENT_PATH=event_file.name, GH_TOKEN="fixture-token")
+                for operation in ("pull-gate", "pull-recheck"):
+                    with patch.dict(os.environ, cli_env, clear=True), \
+                         patch.object(sys, "argv", [cli, operation]), \
+                         patch("datetime.datetime", FixedClock), \
+                         patch("subprocess.run", side_effect=workflow_command), \
+                         patch("urllib.request.build_opener") as opener, redirect_stdout(out):
+                        opener.return_value.open.side_effect = fetch
+                        runpy.run_path(cli, run_name="__main__")
+                self.assertEqual(out.getvalue(), "eligible=true\n")
+            for denied in (
+                "apps/api/src/payments/promptpay-qr.core.ts", "apps/api/src/database/db-access.ts",
+                "apps/customer/src/app/guest-track.page.ts", "apps/customer/src/app/portal-access.ts",
+                "apps/merchant/src/app/merchant-order.api.ts",
+                "apps/merchant/src/app/merchant-finance.page.ts", "apps/admin/src/app/staff.page.ts",
+                "libs/database/src/migrations/next.sql", ".github/workflows/onprem-staging.yml",
+                "compose.staging.yaml", "pnpm-lock.yaml",
+            ):
+                git("reset", "-q", "--hard", second)
+                put(report, "export const heading = 'รายงานใหม่';\n")
+                put(denied, "protected delta\n")
+                bad = commit("Mixed protected delta")
+                with self.subTest(path=denied), self.assertRaises(ValueError):
+                    G["pull_product_delta"](second, bad, git)
+            git("reset", "-q", "--hard", second)
+            (root / report).unlink()
+            bad = commit("Remove runtime path")
+            with self.assertRaises(ValueError):
+                G["pull_product_delta"](second, bad, git)
+            git("reset", "-q", "--hard", second)
+            put("apps/merchant/src/app/operational-report.domain.spec.ts", "test only\n")
+            bad = commit("Tests are not a release")
+            with self.assertRaises(ValueError):
+                G["pull_product_delta"](second, bad, git)
