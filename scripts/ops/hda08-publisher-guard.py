@@ -171,22 +171,87 @@ def api_get(path):
     return json.loads(data)
 
 
-def reviewed_main(anchor, base, source, start, now, git, api):
+REVIEWED_PRODUCT_PREFIX = "reviewed-product:"
+PULL_PRODUCT_RUNTIME = frozenset({
+    b"apps/customer/src/app/home.page.ts",
+    b"apps/customer/src/app/guest-modifier-choices.component.ts",
+    b"apps/merchant/src/app/catalog-list.ts",
+    b"apps/merchant/src/app/merchant-tables.css",
+    b"apps/merchant/src/app/operational-reports.page.ts",
+    b"apps/merchant/src/app/operational-report.domain.ts",
+    b"libs/ui/src/pos-thai-type.css",
+    b"libs/ui/src/pos-tokens.css",
+    b"libs/ui/src/spartan-theme.css",
+})
+PULL_PRODUCT_TESTS = frozenset({
+    b"apps/merchant/src/app/catalog-list.spec.ts",
+    b"apps/merchant/src/app/operational-report.domain.spec.ts",
+})
+PULL_PRODUCT_MODULE = re.compile(
+    rb"(?:apps/customer/src/app/(?:guest-menu-view|guest-help)|"
+    rb"apps/merchant/src/app/(?:catalog-view|operational-report-view))/"
+    rb"[a-z0-9]+(?:-[a-z0-9]+)*(?:\.(?:component|format|view))?(?:\.spec)?\.ts"
+)
+PULL_PRODUCT_RAW = re.compile(rb":(100644|000000) 100644 ([0-9a-f]{40}) ([0-9a-f]{40}) ([AM])")
+PULL_ZERO_OID = b"0" * 40
+
+
+def pull_product_delta(parent, source, git):
+    """Existing nonpayment UI areas only; no API, payment, auth or deploy surface."""
+    parts = git("diff-tree", "--no-commit-id", "--raw", "-r", "-z",
+                "--no-renames", "--no-abbrev", parent, source, "--").split(b"\0")
+    require(parts[-1] == b"" and 3 <= len(parts) <= 101 and len(parts) % 2 == 1)
+    seen = set()
+    runtime_modified = False
+    for metadata, path in zip(parts[:-1:2], parts[1:-1:2]):
+        row = PULL_PRODUCT_RAW.fullmatch(metadata)
+        module = PULL_PRODUCT_MODULE.fullmatch(path) is not None
+        require(row is not None and path not in seen
+                and (path in PULL_PRODUCT_RUNTIME or path in PULL_PRODUCT_TESTS or module))
+        mode, old, new, action = row.groups()
+        require(old != new and new != PULL_ZERO_OID)
+        if action == b"M":
+            require(mode == b"100644" and old != PULL_ZERO_OID)
+            runtime_modified |= not path.endswith(b".spec.ts")
+        else:
+            require(mode == b"000000" and old == PULL_ZERO_OID
+                    and (module or path in PULL_PRODUCT_TESTS))
+        for oid in (old, new):
+            if oid == PULL_ZERO_OID:
+                continue
+            require(0 < int(git("cat-file", "-s", oid.decode("ascii"))) <= 262144)
+            blob = git("cat-file", "blob", oid.decode("ascii"))
+            require(0 < len(blob) <= 262144 and b"\0" not in blob)
+            blob.decode("utf-8")
+        seen.add(path)
+    require(runtime_modified)
+    return sorted(seen)
+
+
+def reviewed_main(anchor, base, source, start, now, git, api, *, product=False):
     """Explicit opt-in only. Check every edge since the approved main anchor."""
     require(all(OID.fullmatch(v) and v != "0"*40 for v in (anchor, base, source)))
     history = git("rev-list", "--reverse", "--parents", anchor+".."+source).splitlines()
+    if product:
+        require(0 < len(history) <= 100
+                and git("rev-parse", "HEAD").strip() == source.encode("ascii")
+                and git("status", "--porcelain") == b"")
     previous = anchor
+    product_delta = None
     for line in history:
         edge = line.split()
         require(len(edge) == 2 and edge[1] == previous.encode())
         child = edge[0].decode("ascii")
         require(OID.fullmatch(child) and child != previous)
-        rows = git("diff-tree", "--no-commit-id", "--raw", "-r", "-z",
-                   "--no-renames", "--no-abbrev", previous, child, "--").split(b"\0")
-        require(len(rows) == 3 and rows[1:] == [PULL_PATH.encode(), b""])
-        pair = re.fullmatch(rb":100644 100644 ([0-9a-f]{40}) ([0-9a-f]{40}) M", rows[0])
-        require(pair is not None and pair[1] != pair[2])
-        pull_tokens(*(git("cat-file", "blob", oid.decode()) for oid in pair.groups()))
+        if product:
+            product_delta = pull_product_delta(previous, child, git)
+        else:
+            rows = git("diff-tree", "--no-commit-id", "--raw", "-r", "-z",
+                       "--no-renames", "--no-abbrev", previous, child, "--").split(b"\0")
+            require(len(rows) == 3 and rows[1:] == [PULL_PATH.encode(), b""])
+            pair = re.fullmatch(rb":100644 100644 ([0-9a-f]{40}) ([0-9a-f]{40}) M", rows[0])
+            require(pair is not None and pair[1] != pair[2])
+            pull_tokens(*(git("cat-file", "blob", oid.decode()) for oid in pair.groups()))
         matches = api("/commits/"+child+"/pulls?per_page=100")
         require(type(matches) is list and len(matches) == 1)
         number = matches[0]["number"]
@@ -196,7 +261,7 @@ def reviewed_main(anchor, base, source, start, now, git, api):
         reviewed_merge(pins, child, start, now, git, api, number=number, current=source)
         previous = child
     require(history and history[-1].split() == [source.encode(), base.encode()])
-    return len(history)
+    return product_delta if product else len(history)
 
 
 def reviewed_merge(env, source, start, now, git, api, *, number=REVIEWED_PR, current=None):
@@ -259,6 +324,12 @@ def reviewed_publication_repair(env, base, source, start, now, git, api):
 
 
 def verify_pull_delta(env, base, source, git, *, now=None, api=None):
+    if env.get("PULL_BASE", "").startswith(REVIEWED_PRODUCT_PREFIX):
+        require(not any(env.get(k) for k in ("PULL_EXACT_SOURCE", "PULL_EXACT_TREE", "PULL_PR_HEAD", "PULL_PR_TREE")))
+        now = datetime.now(timezone.utc) if now is None else now
+        return reviewed_main(env["PULL_BASE"].split(":", 1)[1], base, source,
+                             utc_timestamp(env["PULL_ISSUED_AT"]), now, git, api or api_get,
+                             product=True)
     if env.get("PULL_BASE", "").startswith("reviewed-main:"):
         require(not any(env.get(k) for k in ('PULL_EXACT_SOURCE', 'PULL_EXACT_TREE', 'PULL_PR_HEAD', 'PULL_PR_TREE')))
         now = datetime.now(timezone.utc) if now is None else now
@@ -284,7 +355,7 @@ def pull_context(env, event, *, now=None):
     start = utc_timestamp(env.get("PULL_ISSUED_AT", ""))
     end = utc_timestamp(env.get("PULL_EXPIRES_AT", ""))
     base, source = env.get("PULL_BASE", ""), env.get("GITHUB_SHA", "")
-    if base.startswith("reviewed-main:"):
+    if base.startswith(("reviewed-main:", REVIEWED_PRODUCT_PREFIX)):
         require(OID.fullmatch(base.split(":", 1)[1]))
         base = event["before"]
     require(start <= now < end <= start + timedelta(days=30)
