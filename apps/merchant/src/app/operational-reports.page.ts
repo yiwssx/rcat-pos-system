@@ -381,14 +381,19 @@ export class OperationalReportsPage implements OnInit {
 
   async refresh(): Promise<void> {
     if (this.loading() && this.report()) return;
+    const requestedDay = this.day();
     this.loading.set(true);
     this.error.set("");
     try {
       const report = await this.api.daily(
         this.tenantId,
         this.storeId,
-        this.day(),
+        requestedDay,
       );
+      if (this.day() !== requestedDay) return;
+      if (report.day !== requestedDay) {
+        throw new Error("ข้อมูลรายงานไม่ตรงกับวันที่เลือก");
+      }
       // Never render a server response as cash/revenue or verified payment.
       if (
         report.snapshotType !== "ordered_not_paid" ||
@@ -398,6 +403,7 @@ export class OperationalReportsPage implements OnInit {
       }
       this.report.set(report);
     } catch (error) {
+      if (this.day() !== requestedDay) return;
       this.report.set(null);
       this.error.set(this.errorText(error));
     } finally {
