@@ -73,8 +73,8 @@ permissions:
 
 concurrency:
   # A new push may supersede CI, but never interrupt a signed release midway.
-  group: onprem-staging-${{ (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && vars.RCAT_POS_PULL_ENABLED == 'true' && (github.event.before == vars.RCAT_POS_PULL_BASE || startsWith(vars.RCAT_POS_PULL_BASE, 'reviewed-main:') || startsWith(vars.RCAT_POS_PULL_BASE, 'reviewed-product:')))) && 'signed-release' || 'ci' }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && !(github.event_name == 'push' && vars.RCAT_POS_PULL_ENABLED == 'true' && (github.event.before == vars.RCAT_POS_PULL_BASE || startsWith(vars.RCAT_POS_PULL_BASE, 'reviewed-main:') || startsWith(vars.RCAT_POS_PULL_BASE, 'reviewed-product:'))) }}
+  group: onprem-staging-${{ (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && vars.RCAT_POS_PULL_ENABLED == 'true' && (github.event.before == vars.RCAT_POS_PULL_BASE || startsWith(vars.RCAT_POS_PULL_BASE, 'reviewed-main:') || startsWith(vars.RCAT_POS_PULL_BASE, 'reviewed-product:') || startsWith(vars.RCAT_POS_PULL_BASE, 'reviewed-component-v2:')))) && 'signed-release' || 'ci' }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && !(github.event_name == 'push' && vars.RCAT_POS_PULL_ENABLED == 'true' && (github.event.before == vars.RCAT_POS_PULL_BASE || startsWith(vars.RCAT_POS_PULL_BASE, 'reviewed-main:') || startsWith(vars.RCAT_POS_PULL_BASE, 'reviewed-product:') || startsWith(vars.RCAT_POS_PULL_BASE, 'reviewed-component-v2:'))) }}
 
 jobs:
   build-and-inspect:
@@ -164,7 +164,7 @@ jobs:
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
       github.actor_id == '48784420' && github.run_attempt == '1' &&
       vars.RCAT_POS_PULL_ENABLED == 'true' &&
-      vars.RCAT_POS_PULL_BASE != '' && (github.event.before == vars.RCAT_POS_PULL_BASE || startsWith(vars.RCAT_POS_PULL_BASE, 'reviewed-main:') || startsWith(vars.RCAT_POS_PULL_BASE, 'reviewed-product:'))
+      vars.RCAT_POS_PULL_BASE != '' && (github.event.before == vars.RCAT_POS_PULL_BASE || startsWith(vars.RCAT_POS_PULL_BASE, 'reviewed-main:') || startsWith(vars.RCAT_POS_PULL_BASE, 'reviewed-product:') || startsWith(vars.RCAT_POS_PULL_BASE, 'reviewed-component-v2:'))
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
@@ -204,7 +204,7 @@ jobs:
        (github.event_name == 'push' && needs.build-and-inspect.result == 'success' &&
         needs.pull-release-gate.result == 'success' && needs.pull-release-gate.outputs.eligible == 'true' &&
         github.actor_id == '48784420' && github.run_attempt == '1' &&
-        vars.RCAT_POS_PULL_ENABLED == 'true' && (github.event.before == vars.RCAT_POS_PULL_BASE || startsWith(vars.RCAT_POS_PULL_BASE, 'reviewed-main:') || startsWith(vars.RCAT_POS_PULL_BASE, 'reviewed-product:'))))
+        vars.RCAT_POS_PULL_ENABLED == 'true' && (github.event.before == vars.RCAT_POS_PULL_BASE || startsWith(vars.RCAT_POS_PULL_BASE, 'reviewed-main:') || startsWith(vars.RCAT_POS_PULL_BASE, 'reviewed-product:') || startsWith(vars.RCAT_POS_PULL_BASE, 'reviewed-component-v2:'))))
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     permissions:

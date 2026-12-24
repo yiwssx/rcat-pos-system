@@ -570,3 +570,47 @@ class ReviewedProductTests(unittest.TestCase):
             bad = commit("Tests are not a release")
             with self.assertRaises(ValueError):
                 G["pull_product_delta"](second, bad, git)
+
+
+class ReviewedComponentTests(unittest.TestCase):
+    def test_component_scope_requires_explicit_enrollment_and_rejects_protected_paths(self):
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                     "--no-replace-objects", *args], cwd=root, stderr=subprocess.DEVNULL)
+            def put(path, text):
+                file = root / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(text, encoding="utf-8")
+            def commit():
+                git("add", ".")
+                git("commit", "-qm", "fixture")
+                return git("rev-parse", "HEAD").strip().decode()
+            git("init", "-q")
+            runtime = "apps/merchant/src/app/inventory.page.ts"
+            module = "apps/merchant/src/app/inventory-view/summary/stock-count.component.ts"
+            style = "libs/ui/src/presentation/stock-summary.css"
+            put(runtime, "export const title = 'stock';\n")
+            base = commit()
+            put(runtime, "export const title = 'inventory';\n")
+            put(module, "export const count = 1;\n")
+            put(style, ".stock { display: grid; }\n")
+            new = commit()
+            verify = G["pull_product_delta"]
+            with self.assertRaises(ValueError):
+                verify(base, new, git)
+            self.assertEqual(verify(base, new, git, component=True),
+                             sorted(p.encode() for p in (runtime, module, style)))
+            for denied in ("apps/merchant/src/app/inventory-view/payment-summary.ts",
+                           "apps/merchant/src/app/inventory-view/auth/item.ts",
+                           "libs/ui/src/components/index.ts", "apps/api/src/inventory/inventory.service.ts",
+                           "apps/merchant/public/sw.js", "package.json"):
+                git("reset", "-q", "--hard", new)
+                put(runtime, "export const title = 'new';\n")
+                put(denied, "protected\n")
+                bad = commit()
+                with self.subTest(path=denied), self.assertRaises(ValueError):
+                    verify(new, bad, git, component=True)

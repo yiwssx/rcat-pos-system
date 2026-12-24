@@ -195,8 +195,33 @@ PULL_PRODUCT_MODULE = re.compile(
 PULL_PRODUCT_RAW = re.compile(rb":(100644|000000) 100644 ([0-9a-f]{40}) ([0-9a-f]{40}) ([AM])")
 PULL_ZERO_OID = b"0" * 40
 
+# A separate enrollment token keeps the original standing scope unchanged.
+REVIEWED_COMPONENT_PREFIX = "reviewed-component-v2:"
+PULL_COMPONENT_MODULE = re.compile(
+    rb"(?:apps/customer/src/app/(?:guest-menu-view|guest-help)|"
+    rb"apps/merchant/src/app/(?:catalog-view|operational-report-view|inventory-view|stocktake-view)|"
+    rb"libs/ui/src/(?:components|presentation))/"
+    rb"(?:[a-z0-9]+(?:-[a-z0-9]+)*/)*"
+    rb"[a-z0-9]+(?:-[a-z0-9]+)*(?:\.(?:component|format|view|domain))?(?:\.spec)?\.(?:ts|html|css)"
+)
+PULL_COMPONENT_PROTECTED = re.compile(
+    rb"(?:^|[./-])(?:payment|payments|finance|refund|slip|auth|session|tenant|permission|"
+    rb"token|credential|secret|api|route|routes|guard|interceptor|config|index|script|build)(?:[./-]|$)"
+)
+PULL_COMPONENT_RUNTIME = frozenset({
+    b"apps/merchant/src/app/inventory.page.ts",
+    b"apps/merchant/src/app/stocktake.page.ts",
+    b"apps/merchant/src/app/merchant-catalog.page.ts",
+})
 
-def pull_product_delta(parent, source, git):
+
+def component_module(path):
+    return (PULL_COMPONENT_MODULE.fullmatch(path) is not None
+            and PULL_COMPONENT_PROTECTED.search(path) is None)
+
+
+
+def pull_product_delta(parent, source, git, *, component=False):
     """Existing nonpayment UI areas only; no API, payment, auth or deploy surface."""
     parts = git("diff-tree", "--no-commit-id", "--raw", "-r", "-z",
                 "--no-renames", "--no-abbrev", parent, source, "--").split(b"\0")
@@ -205,9 +230,11 @@ def pull_product_delta(parent, source, git):
     runtime_modified = False
     for metadata, path in zip(parts[:-1:2], parts[1:-1:2]):
         row = PULL_PRODUCT_RAW.fullmatch(metadata)
-        module = PULL_PRODUCT_MODULE.fullmatch(path) is not None
+        module = (component_module(path) if component
+                  else PULL_PRODUCT_MODULE.fullmatch(path) is not None)
         require(row is not None and path not in seen
-                and (path in PULL_PRODUCT_RUNTIME or path in PULL_PRODUCT_TESTS or module))
+                and (path in PULL_PRODUCT_RUNTIME or path in PULL_PRODUCT_TESTS or module
+                     or (component and path in PULL_COMPONENT_RUNTIME)))
         mode, old, new, action = row.groups()
         require(old != new and new != PULL_ZERO_OID)
         if action == b"M":
@@ -228,7 +255,7 @@ def pull_product_delta(parent, source, git):
     return sorted(seen)
 
 
-def reviewed_main(anchor, base, source, start, now, git, api, *, product=False):
+def reviewed_main(anchor, base, source, start, now, git, api, *, product=False, component=False):
     """Explicit opt-in only. Check every edge since the approved main anchor."""
     require(all(OID.fullmatch(v) and v != "0"*40 for v in (anchor, base, source)))
     history = git("rev-list", "--reverse", "--parents", anchor+".."+source).splitlines()
@@ -244,7 +271,7 @@ def reviewed_main(anchor, base, source, start, now, git, api, *, product=False):
         child = edge[0].decode("ascii")
         require(OID.fullmatch(child) and child != previous)
         if product:
-            product_delta = pull_product_delta(previous, child, git)
+            product_delta = pull_product_delta(previous, child, git, component=component)
         else:
             rows = git("diff-tree", "--no-commit-id", "--raw", "-r", "-z",
                        "--no-renames", "--no-abbrev", previous, child, "--").split(b"\0")
@@ -324,12 +351,12 @@ def reviewed_publication_repair(env, base, source, start, now, git, api):
 
 
 def verify_pull_delta(env, base, source, git, *, now=None, api=None):
-    if env.get("PULL_BASE", "").startswith(REVIEWED_PRODUCT_PREFIX):
+    if env.get("PULL_BASE", "").startswith((REVIEWED_PRODUCT_PREFIX, REVIEWED_COMPONENT_PREFIX)):
         require(not any(env.get(k) for k in ("PULL_EXACT_SOURCE", "PULL_EXACT_TREE", "PULL_PR_HEAD", "PULL_PR_TREE")))
         now = datetime.now(timezone.utc) if now is None else now
         return reviewed_main(env["PULL_BASE"].split(":", 1)[1], base, source,
                              utc_timestamp(env["PULL_ISSUED_AT"]), now, git, api or api_get,
-                             product=True)
+                             product=True, component=env["PULL_BASE"].startswith(REVIEWED_COMPONENT_PREFIX))
     if env.get("PULL_BASE", "").startswith("reviewed-main:"):
         require(not any(env.get(k) for k in ('PULL_EXACT_SOURCE', 'PULL_EXACT_TREE', 'PULL_PR_HEAD', 'PULL_PR_TREE')))
         now = datetime.now(timezone.utc) if now is None else now
@@ -355,7 +382,7 @@ def pull_context(env, event, *, now=None):
     start = utc_timestamp(env.get("PULL_ISSUED_AT", ""))
     end = utc_timestamp(env.get("PULL_EXPIRES_AT", ""))
     base, source = env.get("PULL_BASE", ""), env.get("GITHUB_SHA", "")
-    if base.startswith(("reviewed-main:", REVIEWED_PRODUCT_PREFIX)):
+    if base.startswith(("reviewed-main:", REVIEWED_PRODUCT_PREFIX, REVIEWED_COMPONENT_PREFIX)):
         require(OID.fullmatch(base.split(":", 1)[1]))
         base = event["before"]
     require(start <= now < end <= start + timedelta(days=30)
