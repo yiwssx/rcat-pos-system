@@ -1,6 +1,6 @@
 # RCAT POS — Lean Evidence-Based Delivery (G4 On-prem Staging)
 
-**Adopted 9 November 2026.** This policy replaces repeated "run everything" habits with **provenance-aware, scoped verification**. Existing G4 A coding [#80](https://github.com/yiwssx/rcat-pos-system/issues/80) is closed; real RCAT IOT Staging [#81](https://github.com/yiwssx/rcat-pos-system/issues/81) and owner decisions [#82](https://github.com/yiwssx/rcat-pos-system/issues/82) are **not** verified. No Payment/PromptPay until G5 [#7](https://github.com/yiwssx/rcat-pos-system/issues/7). Never infer actual server approval from CI.
+**Adopted 9 November 2026.** This policy replaces repeated "run everything" habits with **provenance-aware, scoped verification**. [#80](https://github.com/yiwssx/rcat-pos-system/issues/80) records historical code evidence, [#81](https://github.com/yiwssx/rcat-pos-system/issues/81) owns operational acceptance, and [#82](https://github.com/yiwssx/rcat-pos-system/issues/82) preserves earlier decisions. Payment [#7](https://github.com/yiwssx/rcat-pos-system/issues/7) retains its separate authorization gate. Never infer actual server approval from CI; current task status lives in the Issues.
 
 ## Rules of evidence
 
@@ -30,13 +30,13 @@ CI runs with GitHub-hosted runners and repository-pinned Node 24/pnpm 10. This p
 
 **Reuse** established evidence for Ubuntu, Docker/Compose availability, existing PDF HUB/AnyFlip/Radio workloads, networking and source CI **only if the evidence is from the same unchanged host/configuration**. Do not collect a 10-item full host inventory again simply to fill a checklist.
 
-Check only volatile facts that can invalidate deployment:
+For a newly approved deployment, check only volatile facts that can invalidate it (record results in its Issue, not in this policy):
 
-- [ ] The planned three RCAT POS published ports are **not already occupied**, and the intended Docker project/volume names do not collide. Verify from current host state rather than an old CI result.
-- [ ] Free RAM/storage and database volume headroom are sufficient at the **time of deployment**, considering other containers (no arbitrary requirement to collect old CPU logs).
-- [ ] Proposed RMS→IOT ingress is HTTPS with the intended three origins, no public NestJS/PostgreSQL bypass and appropriate forwarding/firewall. This is a **new POS route**; old AnyFlip/PDF success does not prove it.
-- [ ] Staging-only protected secrets, distinct database restricted roles and migrations are correctly configured. Existing `onprem-staging.sh preflight` and `config` validate configuration, not human business policy.
-- [ ] B owner has approved staging operation and C owner has approved any necessary mutable retention/scheduler policy. Any missing dependency is **blocked**, not an excuse to run more tests.
+- The planned three RCAT POS published ports are **not already occupied**, and the intended Docker project/volume names do not collide. Verify from current host state rather than an old CI result.
+- Free RAM/storage and database volume headroom are sufficient at the **time of deployment**, considering other containers (no arbitrary requirement to collect old CPU logs).
+- Proposed RMS→IOT ingress is HTTPS with the intended three origins, no public NestJS/PostgreSQL bypass and appropriate forwarding/firewall. This is a **new POS route**; old AnyFlip/PDF success does not prove it.
+- Staging-only protected secrets, distinct database restricted roles and migrations are correctly configured. Existing `onprem-staging.sh preflight` and `config` validate configuration, not human business policy.
+- B owner has approved staging operation and C owner has approved any necessary mutable retention/scheduler policy. Any missing dependency is **blocked**, not an excuse to run more tests.
 
 Do not run `local-ci`, `pnpm build`, `pnpm test`, PostgreSQL RLS fixtures, browser E2E suites or CI migrations again on the RCAT host. CI synthetic database test fixtures MUST NOT be run on Staging data. These are not Server Acceptance gates.
 

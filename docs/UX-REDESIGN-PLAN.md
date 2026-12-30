@@ -1,6 +1,6 @@
 # RCAT POS — UX Redesign Execution Plan
 
-Status: UX-01/UX-02/UX-03 implementation is proposed in PR #95, based on merged single-entry portal PR #93. This is source-level completion only; rendered browser review and current-head CI remain acceptance gates.
+Historical UX-01–UX-06 design/acceptance requirements from the PR #95 proposal after single-entry portal PR #93; later owner-approved design contracts supersede its palette. This is not an active tracker. Current scoped ordering/UI evidence and acceptance are in [#102](https://github.com/yiwssx/rcat-pos-system/issues/102) and [#81](https://github.com/yiwssx/rcat-pos-system/issues/81); no repeat of accepted work.
 
 ## Boundaries
 

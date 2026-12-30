@@ -56,7 +56,7 @@ RCAT POS is a hardware-free, multi-merchant ordering/POS SaaS inspired by ThaiQR
 - Automatic split payments or merged payment across many Orders unless decided as separate work.
 
 ## Requirements tracking
-Master tracker #13. Product/ordering #1–#6, #8–#10; deferred payment #7; pilot #11. See docs/ROADMAP.md and docs/DECISIONS.md.
+This document specifies product requirements, not execution status. [Master #13](https://github.com/yiwssx/rcat-pos-system/issues/13), [ordering/UI #102](https://github.com/yiwssx/rcat-pos-system/issues/102), [payment engineering #7](https://github.com/yiwssx/rcat-pos-system/issues/7) and [operational acceptance #81](https://github.com/yiwssx/rcat-pos-system/issues/81) are the canonical Issue records. See docs/ROADMAP.md and docs/DECISIONS.md for technical boundaries.
 
 ### Guest payment continuity (Order-scoped recovery)
 

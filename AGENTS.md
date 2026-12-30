@@ -1,6 +1,6 @@
 # RCAT POS System — Agent Instructions
 
-Read docs/PRODUCT.md, docs/ARCHITECTURE.md, docs/TRACKER.md and docs/SKILLS.md before changes.
+Read docs/PRODUCT.md, docs/ARCHITECTURE.md, docs/SKILLS.md and the relevant GitHub Issue before changes.
 
 ## Working agreements
 - Follow an issue and open a pull request; do not implement unrelated features.
@@ -18,11 +18,13 @@ Read docs/PRODUCT.md, docs/ARCHITECTURE.md, docs/TRACKER.md and docs/SKILLS.md b
 - Do not deploy to production or connect live payment accounts without explicit approval and a pilot gate.
 
 ## Human-triggered evidence-aware execution
-- Inspect the current GitHub issue/PR, target commit and existing CI before deciding what is left. Master [Issue #13](https://github.com/yiwssx/rcat-pos-system/issues/13), `docs/TRACKER.md` and `docs/evidence-register.json` supply scoped history; dated snapshots never override current GitHub state or actual host evidence.
+- **GitHub Issues are the sole tracker for mutable work status.** Inspect the existing issue, PR, target commit and CI before deciding what remains. Use one Master Issue per workstream: [#13](https://github.com/yiwssx/rcat-pos-system/issues/13) is the closed Restricted Pilot master; [#102](https://github.com/yiwssx/rcat-pos-system/issues/102) is its ordering/UI child, [#7](https://github.com/yiwssx/rcat-pos-system/issues/7) the payment engineering child, and [#81](https://github.com/yiwssx/rcat-pos-system/issues/81) the operational acceptance owner. #82 is historical policy evidence superseded by #81.
+- Keep scope, checklist, blockers, decisions, and current status in the relevant Issue; link exact PR/commit/CI and distinct Code, CI, Deployment and Acceptance evidence. Use the existing Issue rather than creating another tracker; create an Issue only for an explicitly approved new workstream. Close only its evidenced scope; keep unaccepted broader work deferred. Do not create or maintain Markdown status trackers.
+- Markdown documents are technical requirements, architecture/reference, ADRs, runbooks or dated evidence, not a competing task board. `docs/evidence-register.json` remains the machine-readable evidence ledger; the [retired tracker at the original commit](https://github.com/yiwssx/rcat-pos-system/blob/b5395aaf62f02b8f82d95add160b530bc47e33a0/docs/TRACKER.md) is historical evidence only. Dated snapshots never override current GitHub state or exact host evidence.
 - Preserve the original approved Definition of Done. Prefer a focused change under an existing issue and PR, then stop when evidenced; do not create extra epics, duplicate tests, workflows or new infrastructure to extend a completed coding task.
 - Reuse prior proofs only where the exact code/artifact, claim, configuration and environment boundary still match. Validate the changed delta through existing affected-project and required security/database/browser checks. Do not turn the RCAT IOT host into a redundant CI runner or report unexecuted tests as passing.
 - Keep **code completion, G4 on-prem staging acceptance, and eventual G5 payment/Production release** distinct. Closing a code issue or a passing PR is not proof of real DNS/TLS/OIDC, backup/restore, load targets or host readiness.
-- Existing [G4 staging #81](https://github.com/yiwssx/rcat-pos-system/issues/81) and [owner policy #82](https://github.com/yiwssx/rcat-pos-system/issues/82) retain their separate conditions. Never fill missing offsite/retention policy or perform host deployment by assumption. Payment [#7](https://github.com/yiwssx/rcat-pos-system/issues/7) remains the last feature and requires an explicit later decision.
+- Existing [G4 staging/release #81](https://github.com/yiwssx/rcat-pos-system/issues/81) retains the accepted Restricted Pilot boundary and deferred wider release conditions; [owner policy #82](https://github.com/yiwssx/rcat-pos-system/issues/82) preserves the historical policy prerequisites. Never fill missing offsite/retention policy or perform host deployment by assumption. Payment engineering [#7](https://github.com/yiwssx/rcat-pos-system/issues/7) is closed; any wider activation requires separate explicit approval.
 - Finish with DONE or a specific BLOCKED/pending external check and evidence links. Ask only for real missing business or protected-operation authorization; do not repeatedly request already recorded decisions. No live Payment, bank credentials or Production changes without a separately granted approval.
 
 ## Project-owned skills

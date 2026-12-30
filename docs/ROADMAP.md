@@ -13,7 +13,7 @@
 | G6 Release qualification | End-to-end with real payment mechanism in controlled environment, security signoff and controlled pilot | #10 #11 | Payment + operational recovery tests passed; go/no-go approval before using real customer funds |
 | G7 Optional expansion | Delivery, bookings, sophisticated split bills, accounting, subscriptions | #12 | Prioritized based on pilot evidence |
 
-**Not scheduled by date yet:** need team capacity and validated scope.
+This is a requirements and dependency sequence, not a live task-status mirror. Use the [master Issue #13](https://github.com/yiwssx/rcat-pos-system/issues/13) and its linked scoped Issues for approved sequencing, status and evidence; no new work is scheduled by this document.
 
 ## Important implementation boundary
 - Build **Order and Bill** entities, totals in integer satang, item-price snapshots and separate Order/Payment states at G1/G2; this is data architecture **not** payment implementation.

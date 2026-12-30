@@ -68,11 +68,14 @@ jobs:
           required = [
               'README.md', 'AGENTS.md', 'SECURITY.md',
               'docs/PRODUCT.md', 'docs/ARCHITECTURE.md',
-              'docs/ROADMAP.md', 'docs/TRACKER.md', 'docs/DECISIONS.md',
+              'docs/ROADMAP.md', 'docs/DECISIONS.md', 'docs/evidence-register.json',
               'docs/SKILLS.md', 'docs/skills-manifest.json', 'docs/DESIGN-SYSTEM.md'
           ]
           for path in required:
               assert Path(path).is_file(), f'Missing {path}'
+
+          # Work status belongs in GitHub Issues; keep the source evidence ledger.
+          assert not Path('docs/TRACKER.md').exists(), 'Retired task tracker must not return'
 
           skills = sorted(Path('.agents/skills').glob('*/SKILL.md'))
           names = {s.parent.name for s in skills}

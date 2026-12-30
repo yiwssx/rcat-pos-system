@@ -1,6 +1,6 @@
 # RCAT POS G4 On-prem staging A2/A3 — maintenance, monitoring and evidence hooks
 
-**Code-only preparation.** Tracks [#80](https://github.com/yiwssx/rcat-pos-system/issues/80), [#81](https://github.com/yiwssx/rcat-pos-system/issues/81), [#82](https://github.com/yiwssx/rcat-pos-system/issues/82). The host is NOT configured, no scheduler installed, no live database contacted, no backup created, and no Payment/Production enabled.
+**Historical code-only preparation and operator interface reference.** [#80](https://github.com/yiwssx/rcat-pos-system/issues/80) records A2/A3 engineering evidence; [#81](https://github.com/yiwssx/rcat-pos-system/issues/81) owns scoped operational acceptance and #82 preserves earlier policy. The preparation itself did not configure a host, install a scheduler, create a backup or enable payment/Production; do not use it to infer current runtime state.
 
 ## Operator prerequisites (B/C; not assumed completed)
 
@@ -85,10 +85,10 @@ These templates assume repository location `/opt/rcat-pos-system` and a provisio
 
 The Foundation CI now runs `tests/ops/onprem-operations.test.mjs` using synthetic snapshots and loopback-only HTTP servers. The On-prem staging image workflow builds all four targets and Docker tests the maintenance script packaging. **Neither CI nor these templates prove real offsite backups, alert routing or operator policy.**
 
-- [x] Versioned, safe operator interfaces and explicit `--apply`/policy gates.
-- [x] No plaintext host archive; offsite Restic-only backend, restricted tagged freshness check.
-- [x] DBA-only expired Guest budget maintenance in isolated opt-in container; no Order/Outbox delete.
-- [x] Read-only local three-origin health/readiness monitor and offline automated regressions.
-- [ ] C policy and operator permissions, actual remote encrypted backups, successful isolated restore, scheduled jobs, external alarms, RMS proxy TLS/physical browser/traffic tests, actual host acceptance.
+- Preparation delivered: Versioned, safe operator interfaces and explicit `--apply`/policy gates.
+- Preparation delivered: No plaintext host archive; offsite Restic-only backend, restricted tagged freshness check.
+- Preparation delivered: DBA-only expired Guest budget maintenance in isolated opt-in container; no Order/Outbox delete.
+- Preparation delivered: Read-only local three-origin health/readiness monitor and offline automated regressions.
+- Separate real-environment requirements: C policy and operator permissions, actual remote encrypted backups, successful isolated restore, scheduled jobs, external alarms, RMS proxy TLS/physical browser/traffic tests, actual host acceptance.
 
-A4/A5 load/device automation continues under #80; G5 Payment last.
+Historical A4/A5 load/device engineering is recorded in #80; actual release acceptance belongs to #81. G5 Payment must retain its separate authorization boundary.
