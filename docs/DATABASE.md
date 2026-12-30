@@ -1,5 +1,8 @@
 # PostgreSQL Tenancy Baseline — Issue #3 (partial)
 
+> Historical implementation/requirements baseline: dated or “remaining” statements refer to the original increment, not current repository or runtime status. See [#13](https://github.com/yiwssx/rcat-pos-system/issues/13), [#81](https://github.com/yiwssx/rcat-pos-system/issues/81) and the relevant scoped Issue; do not repeat accepted pilot work.
+
+
 ## Included
 - PostgreSQL 16 schema: tenants, users, tenant memberships, stores, audit events.
 - Restricted rcat_app NOLOGIN/NOBYPASSRLS role with no access to global password-hash records.

@@ -1,4 +1,9 @@
-# Merchant Catalog editing and archive (G2 follow-up #38)
+# Catalog, product lifecycle and modifiers
+The later editing, paging, archive and modifier contracts supersede original foundation gaps; do not infer missing functionality from older chapters. Catalog prices are immutable Order snapshots at checkout; product availability is manual, not an automatic ingredient sold-out inference. [Guest ordering](GUEST-ORDERING-CONTRACTS.md), [Inventory](INVENTORY-LEDGER.md), and [Order Engine](ORDER-ENGINE.md) specify related boundaries. Original lifecycle file and two early foundation records are preserved at the immutable baseline. See [#4](https://github.com/yiwssx/rcat-pos-system/issues/4), [#38](https://github.com/yiwssx/rcat-pos-system/issues/38), [#81](https://github.com/yiwssx/rcat-pos-system/issues/81). The current scope is tracked only in Issues.
+
+Original lifecycle specification: [CATALOG-PRODUCT-LIFECYCLE](https://github.com/yiwssx/rcat-pos-system/blob/eeffa047287914ec3440c0b380b97be2ce159ad0/docs/CATALOG-PRODUCT-LIFECYCLE.md)
+
+## Merchant Catalog editing and archive (G2 follow-up #38)
 
 ## Delivery boundary
 
@@ -142,3 +147,72 @@ pair exists, then verifies PostgreSQL persisted the new option against
 
 This test is CI evidence, not a substitute for physical accessibility or
 screen-reader acceptance on operator devices.
+
+
+## Original catalog schema and RBAC foundation
+
+Original: [CATALOG-FOUNDATION](https://github.com/yiwssx/rcat-pos-system/blob/eeffa047287914ec3440c0b380b97be2ce159ad0/docs/CATALOG-FOUNDATION.md). Earlier status and release statements are historical; they do not override the current scope or subsequent contracts.
+
+## Scope
+- PostgreSQL migration 008: `menu_categories` and `menu_products` with composite foreign keys bound to **tenant and store**; category slug unique within the store; immutable IDs.
+- Product prices are **integer satang** (`bigint` in PostgreSQL), not JS floating-point baht or client-authored Order totals. Product listing uses JSONB which returns safe numeric values while the catalog price ceiling stays below JavaScript's safe integer limit.
+- Database-enforced **FORCE ROW LEVEL SECURITY** on both tables; the `rcat_app` role may only SELECT under its transaction-local tenant scope, and never INSERT/UPDATE/DELETE directly.
+- Catalog writes happen only in narrowly granted `rcat_private` SECURITY DEFINER functions. Each operation rechecks a server-verified session digest and current tenant/store membership in the **same transaction**. Only Owner/Manager can mutate; Owner/Manager/Cashier can read, Kitchen cannot.
+- Category/product creation and changes to product availability produce tenant-scoped audit events, with data mutations in the same transaction.
+- No Guest-facing menu or ordering links are public yet.
+
+## Development-only endpoints
+
+| Endpoint | Permission |
+| --- | --- |
+| `GET /api/tenants/:tenantId/stores/:storeId/catalog` | Authenticated Owner/Manager/Cashier |
+| `POST /api/tenants/:tenantId/stores/:storeId/catalog/categories` | Owner/Manager, Origin + Session + CSRF |
+| `POST /api/tenants/:tenantId/stores/:storeId/catalog/products` | Owner/Manager, Origin + Session + CSRF |
+| `PATCH /api/tenants/:tenantId/stores/:storeId/catalog/products/:productId/availability` | Owner/Manager, Origin + Session + CSRF |
+
+Example create category: `{"slug":"thai-food","name":"อาหารไทย"}`.
+Example product: `{"categoryId":"<UUID>","name":"ข้าวผัด","priceSatang":8900}`.
+Availability: `{"available":false}`. Sold-out products remain in merchant views, never incorrectly advertised as available.
+
+## Security and test evidence
+- Real PostgreSQL integration tests: tenant-isolated reads, restricted direct writes, cross-tenant function denial, cross-store/category composite FK rejection, negative satang check, and sold-out mutation.
+- Real HTTP tests: authenticated category/product CRUD subset, CSRF denial, duplicate slugs, fractional/negative satang rejected, unauthorized/removed staff denial and cross-tenant catalog isolation.
+- Existing `/api/ready` continues HTTP 503 and public Production Login remains hard-disabled.
+
+## Not yet implemented (Issue #4 remains open)
+Category/product full CRUD and price editing, photos and storage, modifier/option groups and add-ons, merchant image management, tables, secure Ordering QR issuance/rotation, per-visit Guest sessions, Guest menu browser view, content moderation and E2E mobile tests. **No Payment QR or bank transactions**; PromptPay per Order remains strictly G5. Order price snapshots are a separate immutable concern in #6.
+
+## Design rationale
+Do not infer that price updates to a catalog should mutate existing Orders; the later Order engine must record an immutable product/option price snapshot in satang. Also, an Ordering QR identifies a table/visit and is not a payment receipt.
+
+## Modifier and signed satang foundation
+
+Original: [PRODUCT-MODIFIERS](https://github.com/yiwssx/rcat-pos-system/blob/eeffa047287914ec3440c0b380b97be2ce159ad0/docs/PRODUCT-MODIFIERS.md). Earlier status and release statements are historical; they do not override the current scope or subsequent contracts.
+
+## Scope
+- PostgreSQL migration 010 adds store/product-bound `menu_modifier_groups` and `menu_modifier_options`, composite foreign keys, tenant-scoped FORCE RLS, and restrictive `rcat_auth` SECURITY DEFINER mutation APIs.
+- A group has a unique slug within a product, a Thai-capable display name, `minSelect` (0–8), `maxSelect` (1–8), and `minSelect <= maxSelect`. Limits: up to 10 groups per product and 30 options per group to bound abuse.
+- An option has a name, availability, and **signed integer** `priceDeltaSatang` from -100,000,000 to +100,000,000. Negative deltas represent a discount/reduction, not a negative price charged to the customer.
+- Only Owner/Manager of the matching Tenant and Store can create groups, add options or toggle availability; session and membership are rechecked inside PostgreSQL. All actual changes are audited atomically.
+- Existing merchant catalog snapshot now returns `modifierGroups` and `modifierOptions` arrays with foreign keys for UI mapping.
+- Existing guest visit resolver returns modifiers only for available products and only available options, without requiring a customer account. It never exposes the database token digest.
+
+## Merchant API
+
+| Method/path (prefix `/api/tenants/:tenantId/stores/:storeId/catalog/products/:productId/modifier-groups`) | Purpose |
+| --- | --- |
+| POST `/` | Create group: `{"slug":"extras","name":"เพิ่มท็อปปิ้ง","minSelect":0,"maxSelect":2}` |
+| POST `/:groupId/options` | Add choice: `{"name":"ไข่ดาว","priceDeltaSatang":1500}` |
+| PATCH `/:groupId/options/:optionId/availability` | Enable/disable choice: `{"available":false}` |
+
+All merchant writes require Origin, authenticated Session and CSRF. Product/group IDs from another store or Tenant do not pass foreign-key and scope checks.
+
+## Deliberately incomplete / release blockers
+The **Order Engine (#6)** must validate the selected option IDs and group constraints against a transactionally consistent catalog snapshot, ensure a final nonnegative total, impose an order total cap, and record immutable product/option names and satang deltas in each Order row. Displaying modifiers alone is **not** checkout validation.
+
+Required-group availability can become invalid if too few options remain. Future guest ordering must block submissions for such configurations and tell the store to correct them; current guest resolver exposes the group rules but does not create Orders.
+
+No images, permanent table QR challenge, public mobile Guest UI or Payment has been implemented. Public Production authentication remains disabled; `/api/ready` remains HTTP 503. **PromptPay per Order is G5, last.**
+
+## Tests
+PostgreSQL and HTTP integration cover signed satang, invalid min/max, duplicate groups, cross-tenant writes/read, role denial, sold-out product and unavailable option filtering, audit events, and CSRF.

@@ -1,5 +1,8 @@
 # G1 Workspace — runnable framework foundation
 
+> Historical implementation/requirements baseline: dated or “remaining” statements refer to the original increment, not current repository or runtime status. See [#13](https://github.com/yiwssx/rcat-pos-system/issues/13), [#81](https://github.com/yiwssx/rcat-pos-system/issues/81) and the relevant scoped Issue; do not repeat accepted pilot work.
+
+
 The framework shell is runnable and CI-verified. It is **not a working ordering system or payment product**. Tracking: #2. Tenant isolation and database integration are separate work in #3.
 
 ## Requirements

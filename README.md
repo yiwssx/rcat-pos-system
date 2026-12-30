@@ -67,6 +67,9 @@ Do **not** deploy to Production, admit stores or enable real customer payments o
 
 ## Technical documentation by domain
 
+- [Staff identity and access](docs/IDENTITY-ACCESS.md), [Merchant administration](docs/MERCHANT-ADMINISTRATION.md) and [Database tenancy](docs/DATABASE.md)
+- [Catalog lifecycle and modifiers](docs/CATALOG-PRODUCT-LIFECYCLE.md), [Inventory operations and dual control](docs/INVENTORY-LEDGER.md)
+
 - [Guest ordering, catalog and QR security](docs/GUEST-ORDERING-CONTRACTS.md) and [store service modes](docs/STORE-SERVICE-MODES.md)
 - [Order delivery and replay qualification](docs/ORDER-DELIVERY-QUALIFICATION.md)
 - [Manual payments and independent receiver approval](docs/MANUAL-PAYMENTS.md)

@@ -1,5 +1,8 @@
 # Merchant PWA — Safe Offline Shell (G3 / #8)
 
+> Historical implementation/requirements baseline: dated or “remaining” statements refer to the original increment, not current repository or runtime status. See [#13](https://github.com/yiwssx/rcat-pos-system/issues/13), [#81](https://github.com/yiwssx/rcat-pos-system/issues/81) and the relevant scoped Issue; do not repeat accepted pilot work.
+
+
 The merchant Angular app is installable as a standalone Progressive Web App. It
 is **online-only for business operations**: it does not allow offline mutation,
 Order acceptance, financial confirmation or notification acknowledgements.

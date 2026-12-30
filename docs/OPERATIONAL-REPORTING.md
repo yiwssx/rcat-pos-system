@@ -1,5 +1,8 @@
 # Merchant Operational Reports — G3 / Issue #9
 
+> Historical implementation/requirements baseline: dated or “remaining” statements refer to the original increment, not current repository or runtime status. See [#13](https://github.com/yiwssx/rcat-pos-system/issues/13), [#81](https://github.com/yiwssx/rcat-pos-system/issues/81) and the relevant scoped Issue; do not repeat accepted pilot work.
+
+
 These reports show **Orders placed and fulfilment operations, NOT money
 received**. They do not read bank feeds, cash drawers, payment requests,
 payment status or refunds and must never be presented as verified sales

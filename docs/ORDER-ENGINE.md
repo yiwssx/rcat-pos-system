@@ -1,5 +1,8 @@
 # Guest Order Engine — G2 / Issue #6 (first transactional slice)
 
+> Historical implementation/requirements baseline: dated or “remaining” statements refer to the original increment, not current repository or runtime status. See [#13](https://github.com/yiwssx/rcat-pos-system/issues/13), [#81](https://github.com/yiwssx/rcat-pos-system/issues/81) and the relevant scoped Issue; do not repeat accepted pilot work. The later store mode and manual payment contracts govern newer behavior; consult [store modes](STORE-SERVICE-MODES.md) and [manual payments](MANUAL-PAYMENTS.md).
+
+
 **The system creates independent Orders and operational Bills, but no payments.** Each Order remains a separate future payment obligation, and its `paymentState` is constrained to **`not_requested`**. Bills group Orders for the merchant only; no PromptPay, settlement, bank account information, webhooks or invoices are implemented.
 
 ## Guest API

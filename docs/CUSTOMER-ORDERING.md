@@ -1,5 +1,8 @@
 # Angular Guest QR Ordering and Tracking — G2 / Issue #5
 
+> Historical implementation/requirements baseline: dated or “remaining” statements refer to the original increment, not current repository or runtime status. See [#13](https://github.com/yiwssx/rcat-pos-system/issues/13), [#81](https://github.com/yiwssx/rcat-pos-system/issues/81) and the relevant scoped Issue; do not repeat accepted pilot work. The later store mode and manual payment contracts govern newer behavior; consult [store modes](STORE-SERVICE-MODES.md) and [manual payments](MANUAL-PAYMENTS.md).
+
+
 This increment closes the missing **frontend-to-real-API path** from a table
 Ordering QR to guest menu, modifiers, bounded cart, server-priced checkout and
 Order-scoped tracking. It does not create any payment request or bank QR.

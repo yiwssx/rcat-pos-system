@@ -1,5 +1,8 @@
 # RCAT POS — Initial threat model (G0)
 
+> Historical implementation/requirements baseline: dated or “remaining” statements refer to the original increment, not current repository or runtime status. See [#13](https://github.com/yiwssx/rcat-pos-system/issues/13), [#81](https://github.com/yiwssx/rcat-pos-system/issues/81) and the relevant scoped Issue; do not repeat accepted pilot work.
+
+
 Status: initial baseline; refine during #3, #6, #7 and #10 before any live merchant/guest traffic.
 
 ## Trust boundaries
