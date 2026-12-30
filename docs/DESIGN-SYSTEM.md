@@ -2,7 +2,7 @@
 
 # RCAT POS — Historical Design System Brief (V1–V5 superseded)
 
-> **CURRENT (14 Nov 2026):** Use [UI-V6-POS-WORKBENCH.md](UI-V6-POS-WORKBENCH.md) for all visual implementation. This document is archived for decisions/evidence only; it must not direct V6 component styling.
+> **Historical (14 Nov 2026):** V6 Workbench was once the target. Its palette is superseded; see the current owner direction above and [visual history](INTERACTION-DESIGN.md).
 
 **Status:** Design guidelines, not an approved visual brand or implemented UI.
 

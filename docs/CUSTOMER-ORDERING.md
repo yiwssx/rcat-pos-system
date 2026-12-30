@@ -140,7 +140,7 @@ All public guest resolve, printed-code redemption, catalog page, checkout,
 and tracking endpoints use atomic HMAC-anonymized shared PostgreSQL rate
 budgets (fixed per-peer and per-token lanes). Explicit HTTP 429 responses
 tell clients to retry later. The previous per-Visit failed-code cap remains.
-See [G2 Guest paging and budgets](G2-GUEST-PAGING-AND-BUDGETS.md) for limits,
+See [Guest ordering contracts](GUEST-ORDERING-CONTRACTS.md) for limits,
 SQL/HTTP tests, ingress NAT caveats and the daily maintenance requirement.
 
 The old full Guest resolver remains for backward compatibility and cart

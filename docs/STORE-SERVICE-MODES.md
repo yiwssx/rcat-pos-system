@@ -1,4 +1,9 @@
-# G2/G3 Service Mode — implementation delta and safety contract (20 Nov 2026)
+# Store service modes, operational Bills and Quick Orders
+Table / Quick / Hybrid contracts, separate Guest ownership and lifecycle, atomic Preparing/add-on cutoff, and independent per-Order tracking. Original staged increments are preserved below as technical provenance; the older gap/remaining statements are not active tasks. The complete delivery and acceptance of the scoped pilot resides in [#102](https://github.com/yiwssx/rcat-pos-system/issues/102), [#13](https://github.com/yiwssx/rcat-pos-system/issues/13), [#81](https://github.com/yiwssx/rcat-pos-system/issues/81). No wider deployment or new money scope is authorized.
+
+## Domain contract and migration sequence
+
+Original contract: [SERVICE-MODE-DELTA-2026-11-20](https://github.com/yiwssx/rcat-pos-system/blob/eeffa047287914ec3440c0b380b97be2ce159ad0/docs/SERVICE-MODE-DELTA-2026-11-20.md). Historical implementation/CI statements describe that increment, not live status. Where later policy above conflicts, later policy takes precedence.
 
 **Source of truth:** [Issue #102](https://github.com/yiwssx/rcat-pos-system/issues/102), owner-approved 16 November 2026 requirements Q1–Q10. This document distinguishes existing behavior from the desired new domain model; it does **not** authorize Production or G5 Payment.
 
@@ -89,3 +94,7 @@ A private, tenant-and-store-keyed **dormant** preference is added with `table | 
 Quick Orders must reuse the established Order-specific tracking and manual PromptPay flow; the Store QR or mutation grant is never a payment bearer. Migration 049 binds an Order-only digest to the exact active Store Guest owner. Checkout returns the stable per-Order token inside the same transaction; explicit tracking selection on the owned Order list can reissue it while that session is valid. Old issued tracking remains order-only after Store QR rotation; old mutation grants cannot bind new credentials. No bearer enters URLs or raw database storage.
 
 The customer explicitly opens the existing tracking/payment screen, with only public QR parameters used for return navigation. Requesting a real payable QR already freezes that Order's amount: additional items produce a separate Order, even if the old Order has not started Preparing. Issuing tracking or a disabled payment response does not freeze append. No payment request is created merely by Quick checkout. The existing server/recipient release gates, manual confirmation, private slip review and per-Order obligation remain unchanged. No real payment or production activation. Use the existing SQL and Browser/HTTP test suites for the changed cross-feature path, not a new Owner Demo round.
+
+## Original source records
+
+- [SERVICE-MODE-DELTA-2026-11-20](https://github.com/yiwssx/rcat-pos-system/blob/eeffa047287914ec3440c0b380b97be2ce159ad0/docs/SERVICE-MODE-DELTA-2026-11-20.md)
