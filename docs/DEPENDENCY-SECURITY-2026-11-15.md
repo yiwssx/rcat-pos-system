@@ -1,5 +1,8 @@
 # RCAT POS — Dependency security review (15 November 2026)
 
+> Historical implementation/requirements baseline: dated or “remaining” statements refer to the original increment, not current repository or runtime status. See [#13](https://github.com/yiwssx/rcat-pos-system/issues/13), [#81](https://github.com/yiwssx/rcat-pos-system/issues/81) and the relevant scoped Issue; do not repeat accepted pilot work. Advisory and version observations are 15 Nov 2026 evidence, not current scanner status; consult live GitHub security alerts.
+
+
 Scope: [Security integration PR #111](https://github.com/yiwssx/rcat-pos-system/pull/111). **No real Payment or Production deployment in this change.**
 
 ## Resolved by software update (verify exact PR SHA in CI)

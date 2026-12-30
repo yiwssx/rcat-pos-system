@@ -1,5 +1,8 @@
 # Product requirements (draft, 2026-11-02; per-Order PromptPay decision)
 
+> Historical implementation/requirements baseline: dated or “remaining” statements refer to the original increment, not current repository or runtime status. See [#13](https://github.com/yiwssx/rcat-pos-system/issues/13), [#81](https://github.com/yiwssx/rcat-pos-system/issues/81) and the relevant scoped Issue; do not repeat accepted pilot work. The later store mode and manual payment contracts govern newer behavior; consult [store modes](STORE-SERVICE-MODES.md) and [manual payments](MANUAL-PAYMENTS.md).
+
+
 ## Vision
 RCAT POS is a hardware-free, multi-merchant ordering/POS SaaS inspired by ThaiQROrder's public workflows, without reusing proprietary source/design. Merchants operate from phone/tablet/desktop. Guests scan an **ordering** QR, submit an Order, then eventually pay using **a PromptPay payment QR created for that Order**. No dedicated POS terminal, printer, guest account or guest-installed app required.
 

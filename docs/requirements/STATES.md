@@ -1,5 +1,8 @@
 # RCAT POS — State models and transaction invariants
 
+> Historical implementation/requirements baseline: dated or “remaining” statements refer to the original increment, not current repository or runtime status. See [#13](https://github.com/yiwssx/rcat-pos-system/issues/13), [#81](https://github.com/yiwssx/rcat-pos-system/issues/81) and the relevant scoped Issue; do not repeat accepted pilot work. The later store mode and manual payment contracts govern newer behavior; consult [store modes](../STORE-SERVICE-MODES.md) and [manual payments](../MANUAL-PAYMENTS.md).
+
+
 ## Order lifecycle (G2/G3)
 
 ```mermaid

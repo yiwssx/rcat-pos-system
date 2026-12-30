@@ -1,5 +1,8 @@
 # Merchant Order Board — G3 / Issue #8
 
+> Historical implementation/requirements baseline: dated or “remaining” statements refer to the original increment, not current repository or runtime status. See [#13](https://github.com/yiwssx/rcat-pos-system/issues/13), [#81](https://github.com/yiwssx/rcat-pos-system/issues/81) and the relevant scoped Issue; do not repeat accepted pilot work.
+
+
 The merchant Angular app now provides a **session-authorized** store selector at
 `/` and a staff operational board at
 `/orders/:tenantId/:storeId`. The API remains the authority for tenant,

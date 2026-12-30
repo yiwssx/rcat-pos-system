@@ -2,7 +2,7 @@
 
 > **Current owner decision:** [Modern Pastel SaaS Hybrid](UI-MODERN-PASTEL-SAAS.md) supersedes all prior visual palettes. Existing Spartan and safety architecture stays binding.
 
-> **20 Nov 2026:** [V7 Warm Modern](UI-V7-WARM-MODERN.md) supersedes the 18 Nov visual palette only. All component architecture and security restrictions below remain binding.
+> **Historical 20 Nov 2026 (superseded):** [V7 Warm Modern](https://github.com/yiwssx/rcat-pos-system/blob/eeffa047287914ec3440c0b380b97be2ce159ad0/docs/UI-V7-WARM-MODERN.md) supersedes the 18 Nov visual palette only. All component architecture and security restrictions below remain binding.
 
 **Owner directive, 18 Nov 2026.** This overrides the V6 vivid/gradient treatment for future UI decisions. It is an implementation contract for the existing Angular 22 + Nx 24 application, not a second frontend framework or a claim that all screens are already migrated.
 
@@ -16,7 +16,7 @@
 
 ## Design language
 
-- **Canvas:** Warm Cream `#FFF5E9`; **surface:** Ivory `#FFFDFA`; **text:** Espresso `#382921`; **secondary text:** `#765B4C`; **separators:** `#E9D7C4`. Deep Teal `#186B60` is the primary action; Terracotta `#C04C2B` is brand accent only. Mint selection, semantic status colors, no decorative waves or gradient sidebar on operational screens.
+- **Historical palette (superseded, not current):** Warm Cream `#FFF5E9`; **surface:** Ivory `#FFFDFA`; **text:** Espresso `#382921`; **secondary text:** `#765B4C`; **separators:** `#E9D7C4`. Deep Teal `#186B60` is the primary action; Terracotta `#C04C2B` is brand accent only. Mint selection, semantic status colors, no decorative waves or gradient sidebar on operational screens.
 - **Font:** keep self-hosted IBM Plex Sans Thai until device-level comparison proves a better alternative. Use actual weights 400, 500, 600, 700; no synthetic 750/800/850/900 variants. Body at least 16px in the primary work surfaces, supportive text generally at least 14px; line-height around 1.5–1.65 for Thai text. Currency and order numbers use tabular numerals.
 - **Spacing:** one consistent Tailwind rhythm (4/8/12/16/24/32px), with 16px phone and 24–32px desktop outer gutters. Component interior padding comes from Helm's variants rather than per-screen selectors.
 - **Components:** Helm Button, Card, Input, Field/Label, Native Select/Select, Badge, Alert, Dialog/Sheet, Dropdown Menu, Tabs, Table, Skeleton, Separator, Tooltip, Pagination, Switch as appropriate. Use native semantics where Spartan does not offer a primitive. Controls remain at least 44px touchable in operational flows.
@@ -40,4 +40,4 @@
 
 Repository baseline at `972978cb349e556c69697bc6498f0e97c071b35f`: 17 app CSS files (~226 KB), including V1/V5/V6-specific overrides. `components.json` already targets `libs/ui/src/spartan`, but that directory was absent on the reviewed `main`; installed `@spartan-ng/brain` and a one-off `RcatButtonDirective` are **not** a generated Helm component inventory.
 
-Spartan's official v1.9 CLI documentation: https://www.spartan.ng/documentation/cli . Original code and security requirements: `AGENTS.md`, `docs/UI-V6-POS-WORKBENCH.md` (history only for aesthetics), and `docs/SINGLE-ENTRY-PORTAL.md`.
+Spartan's official v1.9 CLI documentation: https://www.spartan.ng/documentation/cli . Original code and security requirements: `AGENTS.md`, `https://github.com/yiwssx/rcat-pos-system/blob/eeffa047287914ec3440c0b380b97be2ce159ad0/docs/UI-V6-POS-WORKBENCH.md` (history only for aesthetics), and `docs/SINGLE-ENTRY-PORTAL.md`.

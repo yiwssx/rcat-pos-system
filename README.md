@@ -61,6 +61,19 @@ Do **not** deploy to Production, admit stores or enable real customer payments o
 
 ## On-prem staging and lean CI
 
-- **Selected staging architecture:** RCAT IOT On-prem with isolated Docker Compose and operator-approved RMS HTTPS ingress. Use [A1 staging package](docs/ONPREM-STAGING-A1.md) as the legacy packaging reference and [single-origin portal](docs/SINGLE-ENTRY-PORTAL.md) for the canonical portal topology. Actual deployment/acceptance is not inferred from this documentation.
+- **Selected staging architecture:** RCAT IOT On-prem with isolated Docker Compose and operator-approved RMS HTTPS ingress. Use [A1 staging package](https://github.com/yiwssx/rcat-pos-system/blob/eeffa047287914ec3440c0b380b97be2ce159ad0/docs/ONPREM-STAGING-A1.md) as the legacy packaging reference and [single-origin portal](docs/SINGLE-ENTRY-PORTAL.md) for the canonical portal topology. Actual deployment/acceptance is not inferred from this documentation.
 - **Do not run full local CI on IOT.** `scripts/ci/impact-policy.mjs` routes change-scoped GitHub Actions; [Lean Evidence-Based Delivery](docs/LEAN-EVIDENCE-DELIVERY.md) and [historical CI evidence register](docs/evidence-register.json) explicitly distinguish code checks from real host/provider approval.
 - [#80](https://github.com/yiwssx/rcat-pos-system/issues/80) records historical coding evidence; [#81](https://github.com/yiwssx/rcat-pos-system/issues/81) governs operational acceptance and deferred requirements; [#82](https://github.com/yiwssx/rcat-pos-system/issues/82) preserves historical decisions. Autonomous nonpayment staging is separately governed by [deployment-control #75](https://github.com/yiwssx/rcat-deployment-control/issues/75).
+
+## Technical documentation by domain
+
+- [Staff identity and access](docs/IDENTITY-ACCESS.md), [Merchant administration](docs/MERCHANT-ADMINISTRATION.md) and [Database tenancy](docs/DATABASE.md)
+- [Catalog lifecycle and modifiers](docs/CATALOG-PRODUCT-LIFECYCLE.md), [Inventory operations and dual control](docs/INVENTORY-LEDGER.md)
+
+- [Guest ordering, catalog and QR security](docs/GUEST-ORDERING-CONTRACTS.md) and [store service modes](docs/STORE-SERVICE-MODES.md)
+- [Order delivery and replay qualification](docs/ORDER-DELIVERY-QUALIFICATION.md)
+- [Manual payments and independent receiver approval](docs/MANUAL-PAYMENTS.md)
+- [Operations and recovery](docs/OPERATIONS-RECOVERY.md)
+- [Interaction design and visual history](docs/INTERACTION-DESIGN.md); [current theme](docs/UI-MODERN-PASTEL-SAAS.md)
+
+Each canonical guide links the exact pre-normalization commit for original details. Mutable status remains in GitHub Issues. No historical rollout sequence grants current authorization.

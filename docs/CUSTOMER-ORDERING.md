@@ -1,5 +1,8 @@
 # Angular Guest QR Ordering and Tracking — G2 / Issue #5
 
+> Historical implementation/requirements baseline: dated or “remaining” statements refer to the original increment, not current repository or runtime status. See [#13](https://github.com/yiwssx/rcat-pos-system/issues/13), [#81](https://github.com/yiwssx/rcat-pos-system/issues/81) and the relevant scoped Issue; do not repeat accepted pilot work. The later store mode and manual payment contracts govern newer behavior; consult [store modes](STORE-SERVICE-MODES.md) and [manual payments](MANUAL-PAYMENTS.md).
+
+
 This increment closes the missing **frontend-to-real-API path** from a table
 Ordering QR to guest menu, modifiers, bounded cart, server-priced checkout and
 Order-scoped tracking. It does not create any payment request or bank QR.
@@ -140,7 +143,7 @@ All public guest resolve, printed-code redemption, catalog page, checkout,
 and tracking endpoints use atomic HMAC-anonymized shared PostgreSQL rate
 budgets (fixed per-peer and per-token lanes). Explicit HTTP 429 responses
 tell clients to retry later. The previous per-Visit failed-code cap remains.
-See [G2 Guest paging and budgets](G2-GUEST-PAGING-AND-BUDGETS.md) for limits,
+See [Guest ordering contracts](GUEST-ORDERING-CONTRACTS.md) for limits,
 SQL/HTTP tests, ingress NAT caveats and the daily maintenance requirement.
 
 The old full Guest resolver remains for backward compatibility and cart

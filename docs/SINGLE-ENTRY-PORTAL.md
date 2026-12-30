@@ -38,7 +38,7 @@ role hierarchy, manual approved `@rcat.ac.th` accounts and Merchant tenant
 assignment. This route is separate from tenant-owner `/settings`
 and never bypasses tenant RLS. Only signed, verified Google
 `admin@rcat.ac.th` can bootstrap Super Admin on first successful login.
-See [Closed Workspace Access](CLOSED-WORKSPACE-ACCESS.md). The original
+See [Closed Workspace Access](IDENTITY-ACCESS.md). The original
 tenant-owner settings remain tenant-scoped.
 
 The canonical portal's Service Worker caches vetted public static assets only.

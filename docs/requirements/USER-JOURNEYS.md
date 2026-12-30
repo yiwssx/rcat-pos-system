@@ -1,6 +1,6 @@
 # RCAT POS — User journeys and scope baseline (G0)
 
-Status: implementation baseline for #1 (product acceptance still subject to merchant pilot feedback).
+Requirements baseline for #1. Acceptance status is recorded in [#13](https://github.com/yiwssx/rcat-pos-system/issues/13) and [#81](https://github.com/yiwssx/rcat-pos-system/issues/81), not here.
 
 ## Personas
 - Guest: scans store/table **ordering** QR, never required to sign in or install an app.
@@ -46,14 +46,14 @@ Native apps, obligatory hardware/printers, offline financial reconciliation, mul
 - Many orders may share a table session and bill for display, but are not paid as one combined PromptPay request in first release.
 - Real-money checkout is forbidden until #7, security and release tests are complete.
 
-## Acceptance scenarios
-- [ ] A new guest can order without an account from an active QR and see the correct table/store.
-- [ ] An expired QR cannot add Orders to a previous customer's session.
-- [ ] Double click/retry returns the same Order rather than creating duplicates.
-- [ ] Menu price/stock changes during checkout result in explicit re-confirmation.
-- [ ] Merchant sleep/reconnect does not lose unacknowledged orders.
-- [ ] Order state and Payment state are visibly distinct.
-- [ ] Cross-tenant access denied on every scoped API and query.
-- [ ] Payments deferred until G5, no mock marked as real cash received.
+## Required acceptance scenarios (not a progress checklist)
+- A new guest can order without an account from an active QR and see the correct table/store.
+- An expired QR cannot add Orders to a previous customer's session.
+- Double click/retry returns the same Order rather than creating duplicates.
+- Menu price/stock changes during checkout result in explicit re-confirmation.
+- Merchant sleep/reconnect does not lose unacknowledged orders.
+- Order state and Payment state are visibly distinct.
+- Cross-tenant access denied on every scoped API and query.
+- Payments deferred until G5, no mock marked as real cash received.
 
 Sources: docs/PRODUCT.md, docs/ROADMAP.md, docs/DECISIONS.md (ADR-006). Functional inspiration is publicly documented ThaiQROrder workflows; no third-party layouts, code, assets or branding are copied.
