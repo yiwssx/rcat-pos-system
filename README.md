@@ -2,7 +2,7 @@
 
 Hardware-free, mobile-first, multi-merchant QR ordering SaaS.
 
-> **Status (9 Nov 2026): G1–G4 non-payment engineering code exists; G4 real On-prem Staging acceptance remains OPEN. NOT deployed to Staging or Production.** Ordering, Google Workspace Auth, merchant PWA and stock are implemented in code/CI; **real PromptPay/Payment is NOT implemented** (G5 remains last).
+> **Delivery status:** [GitHub Issues](https://github.com/yiwssx/rcat-pos-system/issues/13) are the sole task tracker. Read #13 for the owner-accepted Restricted Pilot closeout, #81 for operational acceptance and deferred wider release gates, and #7 for payment engineering. This README describes the product and operation boundaries, not current rollout status or a blanket live-payment/Production approval.
 
 ## Architecture
 
@@ -13,7 +13,7 @@ Hardware-free, mobile-first, multi-merchant QR ordering SaaS.
 - `libs/contracts` — shared Order/Payment type declarations and safe satang parser
 - `pnpm + Nx` — workspace tasks and affected-project CI
 
-Current technology: Angular 22, NestJS 11, Nx 24, TypeScript 6, Node.js 24, pnpm 10. All real payment functionality is deliberately deferred until **issue #7 (G5)**.
+Technology: Angular 22, NestJS 11, Nx 24, TypeScript 6, Node.js 24, pnpm 10. Order-level manual PromptPay, slip confirmation and reconciliation have an independently gated payment boundary; see [G5-M1](https://github.com/yiwssx/rcat-pos-system/issues/7).
 
 ## Single website and role-aware workspace
 
@@ -45,22 +45,22 @@ pnpm dev:admin
 pnpm dev:api
 ```
 
-See [bootstrap and limitations](docs/BOOTSTRAP.md), [development roadmap](docs/ROADMAP.md), and [Master Tracker #13](https://github.com/yiwssx/rcat-pos-system/issues/13).
+See [bootstrap and limitations](docs/BOOTSTRAP.md), [delivery requirements and gates](docs/ROADMAP.md), and [Master Issue #13](https://github.com/yiwssx/rcat-pos-system/issues/13).
 
 ## Product goals
 
 - Merchants open/manage stores using a browser, tablet or phone; no mandatory POS hardware.
 - Guests scan a store/table **ordering QR** to place an Order.
-- Each Order will eventually have its own PromptPay QR payment request (G5), not implemented yet.
+- Each Order has its own payment obligation and gated PromptPay request; showing a QR or receiving a slip is not bank verification.
 - Strict multi-tenant authorization, idempotency, accurate money and resilient order delivery before public release.
 
 ## Security
 
-Do **not** deploy this foundation to production or accept real customer funds. `/api/health` indicates process availability only; `/api/ready` rejects readiness until core dependencies and isolation tests are complete. See [SECURITY.md](SECURITY.md).
+Do **not** deploy to Production, admit stores or enable real customer payments outside the applicable explicit owner approval and verified release policy. `/api/health` indicates process availability only; `/api/ready` rejects readiness until core dependencies and isolation tests are complete. See [SECURITY.md](SECURITY.md).
 
 
 ## On-prem staging and lean CI
 
-- **Selected staging architecture:** RCAT IOT On-prem (candidate LAN `10.10.1.100`) with isolated Docker Compose and approved RMS HTTPS ingress; not yet installed or verified. See [A1 staging package](docs/ONPREM-STAGING-A1.md).
+- **Selected staging architecture:** RCAT IOT On-prem with isolated Docker Compose and operator-approved RMS HTTPS ingress. Use [A1 staging package](docs/ONPREM-STAGING-A1.md) as the legacy packaging reference and [single-origin portal](docs/SINGLE-ENTRY-PORTAL.md) for the canonical portal topology. Actual deployment/acceptance is not inferred from this documentation.
 - **Do not run full local CI on IOT.** `scripts/ci/impact-policy.mjs` routes change-scoped GitHub Actions; [Lean Evidence-Based Delivery](docs/LEAN-EVIDENCE-DELIVERY.md) and [historical CI evidence register](docs/evidence-register.json) explicitly distinguish code checks from real host/provider approval.
-- A Coding [#80](https://github.com/yiwssx/rcat-pos-system/issues/80) closed; B Staging [#81](https://github.com/yiwssx/rcat-pos-system/issues/81) and C Policies [#82](https://github.com/yiwssx/rcat-pos-system/issues/82) open. No real Payment or Production.
+- [#80](https://github.com/yiwssx/rcat-pos-system/issues/80) records historical coding evidence; [#81](https://github.com/yiwssx/rcat-pos-system/issues/81) governs operational acceptance and deferred requirements; [#82](https://github.com/yiwssx/rcat-pos-system/issues/82) preserves historical decisions. Autonomous nonpayment staging is separately governed by [deployment-control #75](https://github.com/yiwssx/rcat-deployment-control/issues/75).

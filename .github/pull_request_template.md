@@ -1,5 +1,5 @@
 ## Summary and issue
-Closes #
+Refs # (use a closing keyword only if the PR itself satisfies every accepted criterion, including applicable deployment/owner acceptance; otherwise retain the existing Issue)
 
 ## Change scope
 - [ ] Customer (Angular)

@@ -61,7 +61,7 @@ approval reference and redacted SQL audit prevent accidental cross-store switche
 The script neither verifies a bank account nor independently verifies owner signoff.
 **Do not run it in Local Demo or use the staging stack as an unapproved Production release.**
 One bounded actual bank-in/manual-confirmation reconciliation is still mandatory
-before opening customer-facing payments. Keep #81 OPEN until evidence exists.
+before opening customer-facing payments for a newly approved scope. Use [#81](https://github.com/yiwssx/rcat-pos-system/issues/81) for the accepted scope and any future release evidence; do not reopen the accepted Restricted Pilot.
 
 ## Manual reconciliation procedure
 
@@ -108,14 +108,16 @@ restore boundaries, including reapplying expired-image controls before restored
 data becomes accessible. No automated bank verification, Finance Write,
 Production or offsite configuration follows from this change.
 
-## G4/G6 release acceptance (must remain OPEN until proven)
+## G4/G6 release acceptance requirements for new or wider scopes
 
-- [ ] Owner-approved retention/erasure and private backup/offsite policy, with demonstrated safe restore and disposal boundaries.
-- [ ] Real RCAT IOT staging domain/TLS, Google Workspace access, allowed Origins, private databases/roles and backup checked by an authorized operator.
-- [ ] Physical Android/iOS one-phone QR and slip flow, Desktop/Tablet Owner and Manager reviews, cancelled Order edge cases, concurrency/replay tests, responsive V6 Visual UAT.
-- [ ] Verified receiver ownership and controlled real banking compatibility; explicitly approved limited live-funds pilot and reconciliation against the external bank.
-- [ ] Exception/refund response, audit review and separation of manual confirmation from bank/provider verification understood and accepted.
-- [ ] Independent explicit human G6 **go/no-go**, then signed release/controlled rollout and rollback plan. **Never infer this from a green PR/CI.**
+Record actual acceptance only in [#81](https://github.com/yiwssx/rcat-pos-system/issues/81). The following requirements are not a live progress checklist and do not reopen the accepted Restricted Pilot.
+
+- Owner-approved retention/erasure and private backup/offsite policy, with demonstrated safe restore and disposal boundaries.
+- Real RCAT IOT staging domain/TLS, Google Workspace access, allowed Origins, private databases/roles and backup checked by an authorized operator.
+- Physical Android/iOS one-phone QR and slip flow, Desktop/Tablet Owner and Manager reviews, cancelled Order edge cases, concurrency/replay tests, responsive V6 Visual UAT.
+- Verified receiver ownership and controlled real banking compatibility; explicitly approved limited live-funds pilot and reconciliation against the external bank.
+- Exception/refund response, audit review and separation of manual confirmation from bank/provider verification understood and accepted.
+- Independent explicit human G6 **go/no-go**, then signed release/controlled rollout and rollback plan. **Never infer this from a green PR/CI.**
 
 ## Implementation paths
 

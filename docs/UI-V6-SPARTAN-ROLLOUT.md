@@ -1,9 +1,6 @@
 # RCAT POS UI V6 — Spartan Angular + Official RCAT Brand (foundation history)
 
-> **CURRENT:** This is the PR #105 foundation record. V6 screen design and Thai font must follow [UI-V6-POS-WORKBENCH.md](UI-V6-POS-WORKBENCH.md).
-**Date:** 14 November 2026  
-**Status:** Implemented foundation on isolated branch; Owner Visual UAT remains OPEN.  
-**Work owner:** Existing UI/UX unified tracker #102 and master #13; no new Epic/Issue.
+> **HISTORICAL:** PR #105 foundation record dated 14 November 2026. The later owner-approved [Spartan-first contract](SPARTAN-IOS-MIGRATION.md) and current repository design rules supersede V6 aesthetics. The [ordering/UI Issue #102](https://github.com/yiwssx/rcat-pos-system/issues/102) and [master #13](https://github.com/yiwssx/rcat-pos-system/issues/13) carry delivery status, not this document.
 
 ## Decision (do not install two systems)
 - Use **spartan/ui 1.9.0** Brain on Angular 22 / Nx 24, with local RCAT-owned Helm-like styles and Tailwind CSS v4 tokens. Follow spartan's Angular-native accessibility and copy-owned styling approach.
@@ -29,7 +26,7 @@
 - Use existing changed-file Nx formatting/typecheck/unit/build, G4 Chromium HTTP ordering, Local Demo browser screenshots and staging packaging CI. Do not repeat database/host verification for styling-only changes.
 - Existing screenshot suite must verify the committed logo actually loads, not just an `img` node in DOM. Inspect Owner UI at mobile widths (320px, 390px) and desktop (1365px) against V5.
 - Visual UAT is a separate **OWNER decision**, not interchangeable with green CI.
-- No production cutover, bank, PromptPay, host or DNS mutation. Keep G4 #81 and owner policy #82 open.
+- This design foundation did not authorize production cutover, banking, PromptPay, host or DNS mutation. Operational release gates and their evidence belong to [#81](https://github.com/yiwssx/rcat-pos-system/issues/81); #82 is historical policy evidence.
 
 ## Maintenance
 - Pin Brain/CLI to the same minor version, re-run Tailwind/Angular checks only for affected code.

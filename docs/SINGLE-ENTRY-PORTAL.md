@@ -117,6 +117,6 @@ docker compose --env-file .env.portal -f compose.portal.yaml build api customer
 
 Only after valid HTTPS/OAuth, runtime DB roles, migration/data-protection and
 operator prerequisites exist may the operator start the stack and collect the
-new-environment evidence. Existing #81/#82 remain OPEN for real staging/recovery.
+new-environment evidence. Refer to [#81](https://github.com/yiwssx/rcat-pos-system/issues/81) for current scoped operational acceptance and deferred gates; #82 preserves historical policy.
 No DNS, OAuth credential, server deployment, offsite policy or backup schedule is
 changed by this PR. No live Payment or Production release.
