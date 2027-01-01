@@ -6,14 +6,14 @@
 The framework shell is runnable and CI-verified. It is **not a working ordering system or payment product**. Tracking: #2. Tenant isolation and database integration are separate work in #3.
 
 ## Requirements
-- Node.js 24.15.0 (see `.node-version`)
-- pnpm 10.23.0 (see `package.json`)
+- Node.js 24.24.0 (see `.node-version`)
+- pnpm 10.34.10 (see `package.json`)
 
 ## Local commands
 
 ```bash
 corepack enable
-corepack prepare pnpm@10.23.0 --activate
+corepack prepare pnpm@10.34.10 --activate
 pnpm install --frozen-lockfile
 pnpm exec nx show projects
 
