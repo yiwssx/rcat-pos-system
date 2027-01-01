@@ -1,36 +1,20 @@
 import { createHash } from "node:crypto";
 import {
   BadRequestException,
-  ConflictException,
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
 import { digestOpaqueSecret } from "../../../../libs/server-auth/src";
 import { AuthService } from "../auth/auth.service";
-import { ApiRequest, header } from "../auth/request-security";
+import { ApiRequest } from "../auth/request-security";
 import { DatabaseAccess } from "../database/db-access";
 import { GuestRequestBudgetService } from "../ordering/guest-request-budget.service";
-import { validatePaymentSlipPng } from "./payment-slip-png.core";
+import {
+  paymentSlipSqlError,
+  submitGuestPaymentSlip,
+} from "./payment-slip-submit.core";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const TRACKING_BEARER = /^Bearer ([A-Za-z0-9_-]{43})$/;
-
-function sqlError(error: unknown): never {
-  const code =
-    error && typeof error === "object" && "code" in error
-      ? (error as { code: unknown }).code
-      : undefined;
-  if (code === "42501" || code === "28000" || code === "22P02") {
-    throw new NotFoundException("Payment evidence unavailable");
-  }
-  if (code === "P0009" || code === "23505") {
-    throw new ConflictException("Payment evidence changed or was already used");
-  }
-  if (code === "22023" || code === "23514") {
-    throw new BadRequestException("Invalid payment evidence");
-  }
-  throw error;
-}
 
 export interface ManualPaymentDecision {
   action: "confirm" | "reject";
@@ -108,48 +92,13 @@ export class PaymentSlipService {
     orderId: string,
     raw: unknown,
   ): Promise<Record<string, unknown>> {
-    // Nonpayment releases must not process image contents, even when a
-    // caller presents a syntactically valid tracking token. The SQL release
-    // check below remains authoritative and is repeated at mutation time.
-    if (
-      process.env["RCAT_POS_PAYMENT_QR_RELEASE_APPROVED"] !== "true" ||
-      process.env["RCAT_POS_PAYMENT_SLIP_RELEASE_APPROVED"] !== "true"
-    ) {
-      throw new NotFoundException("Payment evidence unavailable");
-    }
-    if (!UUID.test(orderId)) {
-      throw new NotFoundException("Payment evidence unavailable");
-    }
-    const token = TRACKING_BEARER.exec(header(req, "authorization") ?? "")?.[1];
-    if (!token) throw new NotFoundException("Payment evidence unavailable");
-    await this.budget.consume(req, "tracking", token);
-    if (header(req, "content-type") !== "image/png") {
-      throw new BadRequestException("Payment evidence must be a PNG image");
-    }
-    let evidence: ReturnType<typeof validatePaymentSlipPng>;
-    try {
-      evidence = validatePaymentSlipPng(raw);
-    } catch {
-      throw new BadRequestException("Invalid or oversized payment PNG");
-    }
-    try {
-      const result = await this.database.auth((client) =>
-        client.query<{ data: Record<string, unknown> }>(
-          "SELECT rcat_private.guest_submit_payment_slip($1,$2,$3,$4,$5) AS data",
-          [
-            orderId,
-            digestOpaqueSecret(token),
-            evidence.png,
-            evidence.sha256,
-            process.env["RCAT_POS_PAYMENT_QR_RELEASE_APPROVED"] === "true" &&
-              process.env["RCAT_POS_PAYMENT_SLIP_RELEASE_APPROVED"] === "true",
-          ],
-        ),
-      );
-      return result.rows[0]!.data;
-    } catch (error) {
-      sqlError(error);
-    }
+    return submitGuestPaymentSlip(
+      this.database,
+      this.budget,
+      req,
+      orderId,
+      raw,
+    );
   }
 
   async queue(req: ApiRequest, tenant: string, store: string) {
@@ -166,7 +115,7 @@ export class PaymentSlipService {
       );
       return result.rows[0]?.data;
     } catch (error) {
-      sqlError(error);
+      paymentSlipSqlError(error);
     }
   }
 
@@ -192,7 +141,7 @@ export class PaymentSlipService {
       }
       return result.rows[0];
     } catch (error) {
-      sqlError(error);
+      paymentSlipSqlError(error);
     }
   }
 
@@ -238,7 +187,7 @@ export class PaymentSlipService {
       );
       return result.rows[0]?.data;
     } catch (error) {
-      sqlError(error);
+      paymentSlipSqlError(error);
     }
   }
 }
