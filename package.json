@@ -33,7 +33,7 @@
     "@nestjs/common": "11.2.15",
     "@nestjs/core": "11.2.15",
     "@nestjs/platform-express": "11.2.15",
-    "@ng-icons/core": ">=32.0.0 <34.0.0",
+    "@ng-icons/core": ">=32.0.0 <37.0.0",
     "@ng-icons/lucide": ">=32.0.0 <34.0.0",
     "@spartan-ng/brain": "1.9.0",
     "class-variance-authority": "^0.7.0",
