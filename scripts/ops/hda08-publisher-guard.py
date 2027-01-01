@@ -350,7 +350,56 @@ def reviewed_publication_repair(env, base, source, start, now, git, api):
     return result
 
 
+# One exact maintenance bridge. This is not a standing scope or wildcard.
+# The already-reviewed security/dependency source and its complete ancestry
+# are immutable Git objects. Only this publisher and its test may change.
+MAINTENANCE_CHAIN = (
+    ("8d2a20a1a69858bf173813fbc82ed8db2e921a23", "75edeb7679ce84371097f4b09ea4457254d9586e"),
+    ("59e73a70d8444aefd2e2bfe7060d1eb5f1da2486", "9daf357a00ab1fa16d3aad4c211fba5c42eba671"),
+    ("b5395aaf62f02b8f82d95add160b530bc47e33a0", "cc514a3928aac003b8915a0576511697bd048cc6"),
+    ("eeffa047287914ec3440c0b380b97be2ce159ad0", "4748cebe269b23dd3b62db6197cec8446a39a595"),
+    ("1541cd5dbc9a49e3b14cc0fdcf8bcea1a10048b7", "3ceb6dfa14b35d0667a7ba1120632c22a94b2396"),
+    ("c9813c63651443a8d49306484a92942ded52749d", "052d78544910da16a976b71e4f9fb770467eb6dc"),
+    ("5ef456a3c56dce85a36246a0184a179fe90da712", "9bb8db882ef1e18ff87a91fa27ef350ec3f02960"),
+)
+MAINTENANCE_BASE = MAINTENANCE_CHAIN[-1][0]
+MAINTENANCE_TOOLING = {
+    b"scripts/ops/hda08-publisher-guard.py",
+    b"tests/ops/test_hda08_publisher_guard.py",
+}
+
+
+def reviewed_maintenance_publication(env, base, source, start, now, git, api):
+    """Admit one exact owner-approved publication-only push, never a future update."""
+    end = utc_timestamp(env.get("PULL_EXPIRES_AT", ""))
+    require(start <= now < end <= start + timedelta(hours=2)
+            and base == env.get("PULL_BASE") == MAINTENANCE_BASE
+            and env.get("GITHUB_SHA") == source
+            and git("rev-parse", "HEAD").strip() == source.encode("ascii")
+            and git("status", "--porcelain") == b"")
+    for index, (commit, tree) in enumerate(MAINTENANCE_CHAIN):
+        require(git("rev-parse", commit + "^{tree}").strip() == tree.encode("ascii"))
+        if index:
+            parent = MAINTENANCE_CHAIN[index - 1][0]
+            require(git("rev-list", "--parents", "-n", "1", commit).split()
+                    == [commit.encode("ascii"), parent.encode("ascii")])
+    require(git("rev-list", "--parents", "-n", "1", source).split()
+            == [source.encode("ascii"), base.encode("ascii")]
+            and set(_raw_delta(base, source, git)) == MAINTENANCE_TOOLING)
+    refs = api("/commits/" + source + "/pulls?per_page=100")
+    require(type(refs) is list and len(refs) == 1 and type(refs[0]) is dict)
+    number = refs[0].get("number")
+    require(type(number) is int and number > 0)
+    reviewed_merge(env, source, start, now, git, api, number=number)
+    return sorted(MAINTENANCE_TOOLING)
+
+
 def verify_pull_delta(env, base, source, git, *, now=None, api=None):
+    if base == env.get("PULL_BASE") == MAINTENANCE_BASE:
+        now = datetime.now(timezone.utc) if now is None else now
+        return reviewed_maintenance_publication(
+            env, base, source, utc_timestamp(env["PULL_ISSUED_AT"]), now, git, api or api_get)
+
     if env.get("PULL_BASE", "").startswith((REVIEWED_PRODUCT_PREFIX, REVIEWED_COMPONENT_PREFIX)):
         require(not any(env.get(k) for k in ("PULL_EXACT_SOURCE", "PULL_EXACT_TREE", "PULL_PR_HEAD", "PULL_PR_TREE")))
         now = datetime.now(timezone.utc) if now is None else now
@@ -446,18 +495,19 @@ def pull_delta(base, source, git):
     return pull_tokens(*(git("cat-file", "blob", oid.decode("ascii")) for oid in pair.groups()))
 
 
-def pull_ci(source, api):
+def pull_ci(source, api, *, workflows=None, event="push"):
+    workflows = [(wid, name) for wid, name in PULL_CI.items()] if workflows is None else workflows
     repo = "repos/yiwssx/rcat-pos-system"
-    data = api(repo + "/actions/runs?head_sha=" + source + "&branch=main&event=push&per_page=100")
+    data = api(repo + "/actions/runs?head_sha=" + source + "&branch=main&event=" + event + "&per_page=100")
     rows = data["workflow_runs"]
     require(type(rows) is list and data["total_count"] == len(rows) <= 100)
-    for wid, name in PULL_CI.items():
+    for wid, name in workflows:
         matches = [r for r in rows if r["workflow_id"] == wid]
         if not matches:
             return False
         require(len(matches) == 1)
         run = matches[0]
-        require(run["head_sha"] == source and run["head_branch"] == "main" and run["event"] == "push"
+        require(run["head_sha"] == source and run["head_branch"] == "main" and run["event"] == event
                 and type(run["id"]) is int and run["id"] > 0
                 and all(run[k]["id"] == 1442358980 and run[k]["private"] is False
                         for k in ("repository", "head_repository")))
@@ -472,6 +522,19 @@ def pull_ci(source, api):
                 and actual[0]["run_id"] == run["id"] and actual[0]["status"] == "completed"
                 and actual[0]["conclusion"] == "success")
     return True
+
+
+def maintenance_ci(source, api):
+    # Build-and-inspect is already a required same-run job. Independently
+    # verify the other exact-main gates and all three CodeQL analyses.
+    return (pull_ci(source, api, workflows=[
+                (404124064, "PostgreSQL 16 migration and RLS integration"),
+                (407725434, "chromium-http-ordering"),
+            ]) and pull_ci(source, api, event="dynamic", workflows=[
+                (476700426, "Analyze (javascript-typescript)"),
+                (476700426, "Analyze (actions)"),
+                (476700426, "Analyze (python)"),
+            ]))
 
 
 def pull_event(env):
@@ -503,7 +566,7 @@ def pull_gate(env):
     while True:
         pull_context(env, event)
         require(api("repos/yiwssx/rcat-pos-system/git/ref/heads/main")["object"]["sha"] == source)
-        if pull_ci(source, api):
+        if pull_ci(source, api) and (base != MAINTENANCE_BASE or maintenance_ci(source, api)):
             break
         require(time.monotonic() < deadline)
         time.sleep(20)

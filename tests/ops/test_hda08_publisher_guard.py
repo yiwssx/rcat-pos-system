@@ -614,3 +614,127 @@ class ReviewedComponentTests(unittest.TestCase):
                 bad = commit()
                 with self.subTest(path=denied), self.assertRaises(ValueError):
                     verify(new, bad, git, component=True)
+
+
+
+class ExactMaintenancePublicationTests(unittest.TestCase):
+    def test_exact_owner_reviewed_security_parent_only(self):
+        from unittest.mock import Mock
+
+        chain = G["MAINTENANCE_CHAIN"]
+        base = G["MAINTENANCE_BASE"]
+        source, head, tree = "a"*40, "b"*40, "c"*40
+        stamp = "2027-01-01T12:30:00Z"
+        now = G["utc_timestamp"]("2027-01-01T13:00:00Z")
+        env = dict(PULL_BASE=base, GITHUB_SHA=source, PULL_PR_HEAD=head,
+                   PULL_PR_TREE=tree, PULL_ISSUED_AT=stamp,
+                   PULL_EXPIRES_AT="2027-01-01T14:30:00Z")
+        git_trees = dict(chain, **{source: tree})
+        parents = {chain[i][0]: chain[i-1][0] for i in range(1, len(chain))}
+        parents[source] = base
+        paths = dict.fromkeys(G["MAINTENANCE_TOOLING"])
+        ref = dict(id=G["REPOSITORY_ID"], full_name=G["REPOSITORY"], private=False)
+        pr = dict(number=999, state="closed", merged=True, draft=False,
+                  merged_at=stamp, merged_by={"id":G["OWNER_ID"]},
+                  head=dict(sha=head, repo=ref), base=dict(ref="main", repo=ref),
+                  merge_commit_sha=source)
+        records = {
+            "/commits/"+source+"/pulls?per_page=100": [{"number":999}],
+            "/pulls/999": pr,
+            "/git/commits/"+head: dict(sha=head, tree=dict(sha=tree)),
+            "/git/ref/heads/main": dict(object=dict(sha=source)),
+        }
+        def git(*args):
+            if args == ("rev-parse", "HEAD"):
+                return source.encode()
+            if args == ("status", "--porcelain"):
+                return b""
+            if args[0] == "rev-parse":
+                return git_trees[args[1].removesuffix("^{tree}")].encode()
+            assert args[:3] == ("rev-list", "--parents", "-n")
+            return (args[-1] + " " + parents[args[-1]]).encode()
+        fn = G["verify_pull_delta"]
+        with patch.dict(fn.__globals__, {"_raw_delta": Mock(return_value=paths)}):
+            def check(current=env, actual_base=base):
+                return fn(current, actual_base, source, git, now=now, api=records.__getitem__)
+            self.assertEqual(check(), sorted(paths))
+            for changes in (dict(PULL_PR_HEAD=""), dict(PULL_PR_TREE=""),
+                            dict(PULL_PR_TREE="f"*40), dict(PULL_EXACT_SOURCE=source),
+                            dict(PULL_EXPIRES_AT="2027-01-01T14:30:01Z"),
+                            dict(PULL_EXPIRES_AT="2027-01-01T13:00:00Z")):
+                with self.subTest(changes=changes), self.assertRaises(ValueError):
+                    check(dict(env, **changes))
+            for altered in (b"package.json", b"apps/api/src/auth/auth.controller.ts",
+                            b".github/workflows/onprem-staging.yml"):
+                paths[altered] = None
+                with self.subTest(path=altered), self.assertRaises(ValueError):
+                    check()
+                del paths[altered]
+            removed = next(iter(paths))
+            del paths[removed]
+            with self.assertRaises(ValueError):
+                check()
+            paths[removed] = None
+            for key in parents:
+                old = parents[key]
+                parents[key] = "f"*40
+                with self.subTest(edge=key), self.assertRaises(ValueError):
+                    check()
+                parents[key] = old
+            for key in git_trees:
+                old = git_trees[key]
+                git_trees[key] = "f"*40
+                with self.subTest(tree=key), self.assertRaises(ValueError):
+                    check()
+                git_trees[key] = old
+            pr["merged_by"] = {"id":1}
+            with self.assertRaises(ValueError):
+                check()
+            pr["merged_by"] = {"id":G["OWNER_ID"]}
+            records["/git/ref/heads/main"]["object"]["sha"] = head
+            with self.assertRaises(ValueError):
+                check()
+
+    def test_exact_maintenance_requires_database_browser_and_three_codeql_jobs(self):
+        source = "a"*40
+        repo = dict(id=G["REPOSITORY_ID"], full_name=G["REPOSITORY"], private=False)
+        prefix = "repos/" + G["REPOSITORY"]
+        query = prefix + "/actions/runs?head_sha=" + source + "&branch=main&event="
+        push = []
+        dynamic = []
+        records = {}
+        for wid, names, event in (
+            (404124064, ["PostgreSQL 16 migration and RLS integration"], "push"),
+            (407725434, ["chromium-http-ordering"], "push"),
+            (476700426, ["Analyze (javascript-typescript)", "Analyze (actions)",
+                         "Analyze (python)"], "dynamic"),
+        ):
+            run = dict(workflow_id=wid, id=wid, head_sha=source, head_branch="main",
+                       event=event, repository=repo, head_repository=repo,
+                       status="completed", conclusion="success")
+            (push if event == "push" else dynamic).append(run)
+            records[prefix + "/actions/runs/" + str(wid) + "/jobs?filter=latest&per_page=100"] = {
+                "total_count": len(names), "jobs": [
+                    dict(name=name, run_id=wid, head_sha=source,
+                         status="completed", conclusion="success") for name in names],
+            }
+        for event, rows in (("push", push), ("dynamic", dynamic)):
+            records[query + event + "&per_page=100"] = dict(total_count=len(rows), workflow_runs=rows)
+        fn = G["maintenance_ci"]
+        self.assertTrue(fn(source, records.__getitem__))
+        for run in push + dynamic:
+            run["conclusion"] = "failure"
+            with self.subTest(workflow=run["workflow_id"]), self.assertRaises(ValueError):
+                fn(source, records.__getitem__)
+            run["conclusion"] = "success"
+        runs = records[query + "dynamic&per_page=100"]
+        runs.update(total_count=0, workflow_runs=[])
+        self.assertFalse(fn(source, records.__getitem__))
+        runs.update(total_count=1, workflow_runs=dynamic)
+        jobs = records[prefix + "/actions/runs/476700426/jobs?filter=latest&per_page=100"]["jobs"]
+        for job in jobs:
+            job["conclusion"] = "failure"
+            with self.subTest(job=job["name"]), self.assertRaises(ValueError):
+                fn(source, records.__getitem__)
+            job["conclusion"] = "success"
+        self.assertTrue(fn(source, records.__getitem__))
