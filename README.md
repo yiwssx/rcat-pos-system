@@ -26,11 +26,11 @@ Local uses https://localhost:11880/; Staging configuration is owned by the opera
 For a one-command Docker demonstration with seeded menu/table data and a local
 login (no Domain or Google OAuth setup), see [Local Demo](docs/LOCAL-DEMO.md).
 
-Requires Node.js 24.15.0, pnpm 10.23.0:
+Requires Node.js 24.24.0, pnpm 10.34.10:
 
 ```bash
 corepack enable
-corepack prepare pnpm@10.23.0 --activate
+corepack prepare pnpm@10.34.10 --activate
 pnpm install --frozen-lockfile
 
 pnpm exec nx show projects
