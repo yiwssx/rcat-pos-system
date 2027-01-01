@@ -114,7 +114,7 @@ importers:
         version: 24.2.1(@babel/traverse@7.29.12)(nx@24.2.1(typescript@6.0.3))(typescript@6.0.3)
       '@nx/nest':
         specifier: 24.2.1
-        version: 24.2.1(@babel/traverse@7.29.12)(@nestjs/common@11.2.15(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.2.15)(@types/node@24.19.5)(@zkochan/js-yaml@0.0.7)(babel-plugin-macros@3.1.0)(chokidar@6.0.0)(eslint@10.14.0(jiti@2.7.0))(express@5.2.1)(nx@24.2.1(typescript@6.0.3))(prettier@3.10.3)(reflect-metadata@0.2.2)(rxjs@7.8.2)(typescript@6.0.3)
+        version: 24.2.1(@babel/traverse@7.29.12)(@nestjs/common@11.2.15(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.2.15)(@types/node@24.19.5)(@zkochan/js-yaml@0.0.7)(babel-plugin-macros@3.1.0)(chokidar@6.0.0)(eslint@10.14.0(jiti@2.7.0))(express@5.2.1)(nx@24.2.1(typescript@6.0.3))(prettier@3.9.10)(reflect-metadata@0.2.2)(rxjs@7.8.2)(typescript@6.0.3)
       '@schematics/angular':
         specifier: ~22.3.2
         version: 22.3.2(chokidar@6.0.0)
@@ -140,8 +140,8 @@ importers:
         specifier: ^8.5.35
         version: 8.5.35
       prettier:
-        specifier: ^3.10.3
-        version: 3.10.3
+        specifier: 3.9.10
+        version: 3.9.10
       tailwindcss:
         specifier: ^4.3.5
         version: 4.3.5
@@ -4668,8 +4668,8 @@ packages:
     resolution: {integrity: sha512-vkcDPrRZo1QZLbn5RLGPpg/WmIQ65qoWWhcGKf/b5eplkkarX0m9z8ppCat4mlOqUsWpyNuYgO3VRyrYHSzX5g==}
     engines: {node: '>= 0.8.0'}
 
-  prettier@3.10.3:
-    resolution: {integrity: sha512-BTnIlluKDaNehpeqxmLdnGWzqQymkp9A7bk0oPcKBeXaTGreVa0Kc/Wmu/T1baKNCbxvDPBVCaRP4ZGCfL16QA==}
+  prettier@3.9.10:
+    resolution: {integrity: sha512-skGHTH1Yb9QvaTC4hWnRTzEYtCpApF0UMBPz+t/0ZPzP8ihefo/btKd+QA7pUE0fEwA1SbS/NmhyEcstdXOIdA==}
     engines: {node: '>=14'}
     hasBin: true
 
@@ -7418,7 +7418,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@nestjs/schematics@11.1.0(chokidar@6.0.0)(prettier@3.10.3)(typescript@6.0.3)':
+  '@nestjs/schematics@11.1.0(chokidar@6.0.0)(prettier@3.9.10)(typescript@6.0.3)':
     dependencies:
       '@angular-devkit/core': 19.2.24(chokidar@6.0.0)
       '@angular-devkit/schematics': 19.2.24(chokidar@6.0.0)
@@ -7427,7 +7427,7 @@ snapshots:
       pluralize: 8.0.0
       typescript: 6.0.3
     optionalDependencies:
-      prettier: 3.10.3
+      prettier: 3.9.10
     transitivePeerDependencies:
       - chokidar
 
@@ -7644,9 +7644,9 @@ snapshots:
       - '@swc/core'
       - supports-color
 
-  '@nx/nest@24.2.1(@babel/traverse@7.29.12)(@nestjs/common@11.2.15(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.2.15)(@types/node@24.19.5)(@zkochan/js-yaml@0.0.7)(babel-plugin-macros@3.1.0)(chokidar@6.0.0)(eslint@10.14.0(jiti@2.7.0))(express@5.2.1)(nx@24.2.1(typescript@6.0.3))(prettier@3.10.3)(reflect-metadata@0.2.2)(rxjs@7.8.2)(typescript@6.0.3)':
+  '@nx/nest@24.2.1(@babel/traverse@7.29.12)(@nestjs/common@11.2.15(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.2.15)(@types/node@24.19.5)(@zkochan/js-yaml@0.0.7)(babel-plugin-macros@3.1.0)(chokidar@6.0.0)(eslint@10.14.0(jiti@2.7.0))(express@5.2.1)(nx@24.2.1(typescript@6.0.3))(prettier@3.9.10)(reflect-metadata@0.2.2)(rxjs@7.8.2)(typescript@6.0.3)':
     dependencies:
-      '@nestjs/schematics': 11.1.0(chokidar@6.0.0)(prettier@3.10.3)(typescript@6.0.3)
+      '@nestjs/schematics': 11.1.0(chokidar@6.0.0)(prettier@3.9.10)(typescript@6.0.3)
       '@nx/devkit': 24.2.1(nx@24.2.1(typescript@6.0.3))
       '@nx/js': 24.2.1(@babel/traverse@7.29.12)(nx@24.2.1(typescript@6.0.3))(typescript@6.0.3)
       '@nx/node': 24.2.1(@babel/traverse@7.29.12)(@types/node@24.19.5)(@zkochan/js-yaml@0.0.7)(babel-plugin-macros@3.1.0)(eslint@10.14.0(jiti@2.7.0))(express@5.2.1)(nx@24.2.1(typescript@6.0.3))(typescript@6.0.3)
@@ -10523,7 +10523,7 @@ snapshots:
 
   prelude-ls@1.2.1: {}
 
-  prettier@3.10.3: {}
+  prettier@3.9.10: {}
 
   pretty-format@30.5.1:
     dependencies:
