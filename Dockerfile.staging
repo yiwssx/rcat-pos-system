@@ -1,12 +1,12 @@
 # RCAT On-prem staging — source build only; no runtime secrets in the image.
 # Build/tag and deployment are operator-controlled; do not deploy Production.
-FROM node:24.24.0-bookworm-slim AS build
+FROM node:26.15.1-bookworm-slim AS build
 WORKDIR /work
 RUN npm install --global pnpm@10.34.10
 COPY . .
 RUN pnpm install --frozen-lockfile && pnpm run build
 
-FROM node:24.24.0-bookworm-slim AS api
+FROM node:26.15.1-bookworm-slim AS api
 ENV NODE_ENV=production PORT=3000
 WORKDIR /work
 COPY --from=build /work/node_modules ./node_modules
