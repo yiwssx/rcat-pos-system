@@ -14,12 +14,16 @@ const readiness = root + "/scripts/ops/onprem-readiness.mjs";
 const snapshot = root + "/scripts/ops/onprem-snapshot-freshness.py";
 
 function execute(command, args, env = {}, input) {
-  return spawnSync(command, args, {
+  const options = {
     encoding: "utf8",
     env: { ...process.env, ...env },
     input,
     timeout: 12_000,
-  });
+    shell: false,
+  };
+  if (command === "bash") return spawnSync("bash", args, options);
+  if (command === "python3") return spawnSync("python3", args, options);
+  throw new Error("Unsupported local test command");
 }
 
 async function executeNode(script, env) {
@@ -237,52 +241,16 @@ test("portal 049-054 read-only migration ledger plan rejects drift and preserves
   assert.match(missing.stderr, /exact reviewed source SHA required/);
 
   // Unit-test only the pure validator: no Docker, real accounts, or database.
-  const fixture = [
-    "import runpy, sys",
-    "m = runpy.run_path(sys.argv[1])",
-    "inventory = m['inventory']",
-    "assess = m['assess']",
-    "Blocked = m['Blocked']",
-    "protected_nonpayment = m['protected_nonpayment']",
-    "from tempfile import TemporaryDirectory",
-    "import os",
-    "from pathlib import Path",
-    "files = inventory(Path(sys.argv[2]))",
-    "good = list(files.items())[:49]",
-    "assert assess(files, good)['pending'] == list(files)[49:]",
-    "assert assess(files, list(files.items()))['status'] == 'ALREADY_APPLIED'",
-    "def denied(rows):",
-    "    try: assess(files, rows)",
-    "    except Blocked: return",
-    "    raise AssertionError('unsafe ledger accepted')",
-    "denied(good[:48])",
-    "denied(good + [(list(files)[50], files[list(files)[50]])])",
-    "denied(good[:-1] + [(good[-1][0], '0' * 64)])",
-    "denied(good + [('999_unreviewed.sql', '1' * 64)])",
-    "with TemporaryDirectory() as d:",
-    "    file = Path(d) / '.env.portal'",
-    "    base = '\\n'.join(key + '=false' for key in m['FLAGS'][:3]) + '\\n'",
-    "    file.write_text(base)",
-    "    os.chmod(file, 0o600)",
-    "    protected_nonpayment(file)",
-    "    file.write_text(base + 'ENABLE_DEVELOPMENT_AUTH=false\\n')",
-    "    protected_nonpayment(file)",
-    "    for unsafe in (base + 'ENABLE_DEVELOPMENT_AUTH=true\\n',",
-    "                   base.replace('RCAT_POS_PAYMENT_QR_RELEASE_APPROVED=false\\n', ''),",
-    "                   base + 'RCAT_POS_PAYMENT_SLIP_RELEASE_APPROVED=true\\n',",
-    "                   base + 'RCAT_POS_PAYMENT_SLIP_RELEASE_APPROVED=false\\n'):",
-    "        file.write_text(unsafe)",
-    "        try: protected_nonpayment(file)",
-    "        except Blocked: pass",
-    "        else: raise AssertionError('unsafe environment admitted')",
-    "    file.write_text(base)",
-    "    os.chmod(file, 0o644)",
-    "    try: protected_nonpayment(file)",
-    "    except Blocked: pass",
-    "    else: raise AssertionError('unsafe permissions admitted')",
-    "print('PASS: pure ledger fail-closed tests')",
-  ].join("\n");
-  const result = execute("python3", ["-c", fixture, planner, root]);
+  const result = spawnSync(
+    "python3",
+    ["tests/ops/portal-migration-plan.fixture.py"],
+    {
+      cwd: root,
+      shell: false,
+      encoding: "utf8",
+      timeout: 12_000,
+    },
+  );
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /PASS: pure ledger/);
   const source = readFileSync(planner, "utf8");

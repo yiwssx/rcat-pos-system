@@ -5,7 +5,7 @@ import {
 } from "@nestjs/common";
 import { createHash, timingSafeEqual } from "node:crypto";
 import {
-  createSessionCookie,
+  type HostCookie,
   digestOpaqueSecret,
   newOpaqueSecret,
 } from "../../../../libs/server-auth/src";
@@ -15,12 +15,11 @@ import {
   GoogleJwks,
   verifyGoogleWorkspaceIdToken,
 } from "./google-oidc-verifier";
-import { AuthService } from "./auth.service";
 import {
   GOOGLE_STATE_COOKIE,
   GOOGLE_NONCE_COOKIE,
   GOOGLE_VERIFIER_COOKIE,
-  googleOauthCookies,
+  googleOauthCookieValues,
 } from "./google-oauth-cookies";
 
 const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -145,12 +144,9 @@ function equalSecret(a: string, b: string): boolean {
 export class GoogleWorkspaceAuthService {
   private jwks?: { value: GoogleJwks; expiresAt: number };
 
-  constructor(
-    private readonly database: DatabaseAccess,
-    private readonly auth: AuthService,
-  ) {}
+  constructor(private readonly database: DatabaseAccess) {}
 
-  start(): { redirect: string; cookies: string[] } {
+  start(): { redirect: string; cookies: HostCookie[] } {
     if (!this.database.enabled) {
       throw new ServiceUnavailableException(
         "Google Workspace login is disabled",
@@ -176,7 +172,7 @@ export class GoogleWorkspaceAuthService {
     url.searchParams.set("prompt", "select_account");
     return {
       redirect: url.toString(),
-      cookies: googleOauthCookies(state, nonce, verifier),
+      cookies: googleOauthCookieValues(state, nonce, verifier),
     };
   }
 
@@ -303,10 +299,10 @@ export class GoogleWorkspaceAuthService {
     }
   }
 
-  sessionCookies(result: GoogleSession): string[] {
+  sessionCookieValues(result: GoogleSession): HostCookie[] {
     return [
-      createSessionCookie(result.token),
-      this.auth.csrfCookie(result.csrf),
+      { name: "__Host-rcat_session", value: result.token },
+      { name: "__Host-rcat_csrf", value: result.csrf },
     ];
   }
 }

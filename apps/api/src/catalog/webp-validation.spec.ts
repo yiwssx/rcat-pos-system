@@ -110,5 +110,8 @@ describe("G2 bounded WebP media validation", () => {
     expect(() => validateWebp(vp8(1601, 200))).toThrow();
     expect(() => validateWebp(Buffer.alloc(196609))).toThrow();
     expect(() => validateWebp({ type: "image/webp" })).toThrow();
+    expect(() => validateWebp(null)).toThrow();
+    expect(() => validateWebp([1, 2, 3])).toThrow();
+    expect(() => validateWebp(new Uint8Array(30))).toThrow();
   });
 });

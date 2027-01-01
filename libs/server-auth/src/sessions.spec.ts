@@ -4,6 +4,7 @@ import {
   constantTimeDigestMatch,
   createSessionCookie,
   digestOpaqueSecret,
+  encodeHostCookies,
   newOpaqueSecret,
 } from "./sessions";
 
@@ -31,5 +32,34 @@ describe("server-only session and CSRF primitives", () => {
     expect(cookie).toContain("Path=/");
     expect(cookie).not.toContain("Domain=");
     expect(clearSessionCookie()).toContain("Max-Age=0");
+  });
+
+  it("serializes only fixed opaque handles with immutable cookie attributes", () => {
+    const opaque = newOpaqueSecret();
+    const headers = encodeHostCookies([
+      { name: "__Host-rcat_session", value: opaque },
+      { name: "__Host-rcat_csrf", value: opaque },
+      { name: "__Host-rcat_google_state", value: opaque },
+      { name: "__Host-rcat_google_nonce", clear: true },
+      { name: "__Host-rcat_google_pkce", clear: true },
+    ]);
+    expect(headers).toEqual([
+      `__Host-rcat_session=${opaque}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=43200`,
+      `__Host-rcat_csrf=${opaque}; Secure; SameSite=Lax; Path=/; Max-Age=43200`,
+      `__Host-rcat_google_state=${opaque}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=300`,
+      "__Host-rcat_google_nonce=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0",
+      "__Host-rcat_google_pkce=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0",
+    ]);
+    expect(() =>
+      encodeHostCookies([
+        { name: "__Host-rcat_google_state", value: "invalid" },
+      ]),
+    ).toThrow();
+    expect(() =>
+      encodeHostCookies([
+        { name: "__Host-rcat_session", value: opaque },
+        { name: "__Host-rcat_session", clear: true },
+      ]),
+    ).toThrow();
   });
 });

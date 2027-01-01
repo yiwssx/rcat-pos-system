@@ -11,8 +11,7 @@ import {
   Header,
 } from "@nestjs/common";
 import {
-  createSessionCookie,
-  clearSessionCookie,
+  encodeHostCookies,
   hasMerchantPermission,
   digestOpaqueSecret,
 } from "../../../../libs/server-auth/src";
@@ -42,10 +41,13 @@ export class AuthController {
     requireAllowedOrigin(req);
     const result = await this.auth.login(req, body);
     res.setHeader("Cache-Control", "no-store");
-    res.setHeader("Set-Cookie", [
-      createSessionCookie(result.token),
-      this.auth.csrfCookie(result.csrf),
-    ]);
+    res.setHeader(
+      "Set-Cookie",
+      encodeHostCookies([
+        { name: "__Host-rcat_session", value: result.token },
+        { name: "__Host-rcat_csrf", value: result.csrf },
+      ]),
+    );
     return { userId: result.userId, authenticated: true };
   }
 
@@ -87,10 +89,13 @@ export class AuthController {
     this.auth.requireCsrf(req, session);
     await this.auth.logout(session.token);
     res.setHeader("Cache-Control", "no-store");
-    res.setHeader("Set-Cookie", [
-      clearSessionCookie(),
-      this.auth.clearCsrfCookie(),
-    ]);
+    res.setHeader(
+      "Set-Cookie",
+      encodeHostCookies([
+        { name: "__Host-rcat_session", clear: true },
+        { name: "__Host-rcat_csrf", clear: true },
+      ]),
+    );
   }
 }
 

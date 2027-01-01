@@ -57,6 +57,9 @@ describe("private slip PNG trust boundary", () => {
     const image = await sample();
     expect(() => validatePaymentSlipPng(Buffer.alloc(524289, 0))).toThrow();
     expect(() => validatePaymentSlipPng("data:image/png;base64,...")).toThrow();
+    expect(() => validatePaymentSlipPng(null)).toThrow();
+    expect(() => validatePaymentSlipPng([1, 2, 3])).toThrow();
+    expect(() => validatePaymentSlipPng(new Uint8Array(80))).toThrow();
     expect(() => validatePaymentSlipPng(image.subarray(0, 20))).toThrow();
   });
 });

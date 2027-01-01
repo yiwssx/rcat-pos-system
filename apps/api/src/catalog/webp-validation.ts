@@ -70,7 +70,13 @@ export function validateWebp(raw: unknown): {
   width: number;
   height: number;
 } {
-  if (!Buffer.isBuffer(raw)) invalid();
+  if (
+    typeof raw !== "object" ||
+    raw === null ||
+    Array.isArray(raw) ||
+    !Buffer.isBuffer(raw)
+  )
+    invalid();
   const bytes: Buffer = raw;
   if (
     bytes.length < 30 ||
