@@ -526,8 +526,11 @@ def pull_ci(source, api, *, workflows=None, event="push"):
 
 def maintenance_ci(source, api):
     # Build-and-inspect is already a required same-run job. Independently
-    # verify the other exact-main gates and all three CodeQL analyses.
-    return (pull_ci(source, api, workflows=[
+    # verify the already-accepted runtime tree's DB/browser gates (these
+    # workflows deliberately do not trigger on publisher-only files). The
+    # exact tooling-only delta is proved before this function and checked
+    # again after it. All three CodeQL analyses must be current-source.
+    return (pull_ci(MAINTENANCE_BASE, api, workflows=[
                 (404124064, "PostgreSQL 16 migration and RLS integration"),
                 (407725434, "chromium-http-ordering"),
             ]) and pull_ci(source, api, event="dynamic", workflows=[

@@ -697,9 +697,10 @@ class ExactMaintenancePublicationTests(unittest.TestCase):
 
     def test_exact_maintenance_requires_database_browser_and_three_codeql_jobs(self):
         source = "a"*40
+        base = G["MAINTENANCE_BASE"]
         repo = dict(id=G["REPOSITORY_ID"], full_name=G["REPOSITORY"], private=False)
         prefix = "repos/" + G["REPOSITORY"]
-        query = prefix + "/actions/runs?head_sha=" + source + "&branch=main&event="
+        query = lambda sha: prefix + "/actions/runs?head_sha=" + sha + "&branch=main&event="
         push = []
         dynamic = []
         records = {}
@@ -709,17 +710,18 @@ class ExactMaintenancePublicationTests(unittest.TestCase):
             (476700426, ["Analyze (javascript-typescript)", "Analyze (actions)",
                          "Analyze (python)"], "dynamic"),
         ):
-            run = dict(workflow_id=wid, id=wid, head_sha=source, head_branch="main",
+            sha = base if event == "push" else source
+            run = dict(workflow_id=wid, id=wid, head_sha=sha, head_branch="main",
                        event=event, repository=repo, head_repository=repo,
                        status="completed", conclusion="success")
             (push if event == "push" else dynamic).append(run)
             records[prefix + "/actions/runs/" + str(wid) + "/jobs?filter=latest&per_page=100"] = {
                 "total_count": len(names), "jobs": [
-                    dict(name=name, run_id=wid, head_sha=source,
+                    dict(name=name, run_id=wid, head_sha=sha,
                          status="completed", conclusion="success") for name in names],
             }
         for event, rows in (("push", push), ("dynamic", dynamic)):
-            records[query + event + "&per_page=100"] = dict(total_count=len(rows), workflow_runs=rows)
+            records[query(base if event == "push" else source) + event + "&per_page=100"] = dict(total_count=len(rows), workflow_runs=rows)
         fn = G["maintenance_ci"]
         self.assertTrue(fn(source, records.__getitem__))
         for run in push + dynamic:
@@ -727,7 +729,17 @@ class ExactMaintenancePublicationTests(unittest.TestCase):
             with self.subTest(workflow=run["workflow_id"]), self.assertRaises(ValueError):
                 fn(source, records.__getitem__)
             run["conclusion"] = "success"
-        runs = records[query + "dynamic&per_page=100"]
+        for run in push:
+            run["head_sha"] = source
+            with self.subTest(wrong_runtime_source=run["workflow_id"]), self.assertRaises(ValueError):
+                fn(source, records.__getitem__)
+            run["head_sha"] = base
+        runtime_job = records[prefix + "/actions/runs/404124064/jobs?filter=latest&per_page=100"]["jobs"][0]
+        runtime_job["head_sha"] = source
+        with self.assertRaises(ValueError):
+            fn(source, records.__getitem__)
+        runtime_job["head_sha"] = base
+        runs = records[query(source) + "dynamic&per_page=100"]
         runs.update(total_count=0, workflow_runs=[])
         self.assertFalse(fn(source, records.__getitem__))
         runs.update(total_count=1, workflow_runs=dynamic)
