@@ -1,7 +1,8 @@
 import { Controller, Get, Header, Query, Req, Res } from "@nestjs/common";
 import { ServerResponse } from "node:http";
 import { ApiRequest } from "./request-security";
-import { clearGoogleOauthCookies } from "./google-oauth-cookies";
+import { encodeHostCookies } from "../../../../libs/server-auth/src";
+import { clearGoogleOauthCookieValues } from "./google-oauth-cookies";
 import { GoogleWorkspaceAuthService } from "./google-workspace-auth.service";
 
 @Controller("auth/google")
@@ -15,7 +16,7 @@ export class GoogleWorkspaceAuthController {
     res.statusCode = 302;
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("Referrer-Policy", "no-referrer");
-    res.setHeader("Set-Cookie", start.cookies);
+    res.setHeader("Set-Cookie", encodeHostCookies(start.cookies));
     res.setHeader("Location", start.redirect);
     res.end();
   }
@@ -36,17 +37,23 @@ export class GoogleWorkspaceAuthController {
     res.setHeader("X-Content-Type-Options", "nosniff");
     try {
       const login = await this.google.complete(req, state, code);
-      res.setHeader("Set-Cookie", [
-        ...clearGoogleOauthCookies(),
-        ...this.google.sessionCookies(login),
-      ]);
+      res.setHeader(
+        "Set-Cookie",
+        encodeHostCookies([
+          ...clearGoogleOauthCookieValues(),
+          ...this.google.sessionCookieValues(login),
+        ]),
+      );
       res.statusCode = 303;
       res.setHeader("Location", "/");
       res.end();
     } catch {
       // Always clear sensitive handshake cookies. Neither OAuth code nor
       // provider error is ever returned in the redirect URL or page HTML.
-      res.setHeader("Set-Cookie", clearGoogleOauthCookies());
+      res.setHeader(
+        "Set-Cookie",
+        encodeHostCookies(clearGoogleOauthCookieValues()),
+      );
       res.statusCode = 303;
       res.setHeader("Location", "/?login=failed");
       res.end();

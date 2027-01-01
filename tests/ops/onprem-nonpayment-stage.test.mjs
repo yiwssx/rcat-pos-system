@@ -378,6 +378,8 @@ function parse(raw, secret = dbSecret) {
 
 test("protected config accepts only complete disjoint digest pins and independent generated secrets", () => {
   assert.equal(parse("# synthetic test values\n" + good), "ACCEPTED");
+  const [firstLine, ...remainingLines] = good.split("\n");
+  const mixedLineEndings = [firstLine, remainingLines.join("\n")].join("\r\n");
   const cases = [
     [good + flags[0] + "=true\n"],
     [good + "COMPOSE_PROJECT_NAME=rcat-pos-staging\n"],
@@ -388,7 +390,7 @@ test("protected config accepts only complete disjoint digest pins and independen
     [good.replace(values[secrets[0]], values[secrets[1]])],
     [good.replace(values[secrets[0]], "$(echo unsafe)")],
     [good.replace(values[secrets[0]], "user:password")],
-    [good.replace("\n", "\r\n")],
+    [mixedLineEndings],
     [good + "\u0000"],
     [good + "export " + secrets[0] + "=x\n"],
     [good, values[secrets[2]]],

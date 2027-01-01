@@ -108,6 +108,15 @@ export class PaymentSlipService {
     orderId: string,
     raw: unknown,
   ): Promise<Record<string, unknown>> {
+    // Nonpayment releases must not process image contents, even when a
+    // caller presents a syntactically valid tracking token. The SQL release
+    // check below remains authoritative and is repeated at mutation time.
+    if (
+      process.env["RCAT_POS_PAYMENT_QR_RELEASE_APPROVED"] !== "true" ||
+      process.env["RCAT_POS_PAYMENT_SLIP_RELEASE_APPROVED"] !== "true"
+    ) {
+      throw new NotFoundException("Payment evidence unavailable");
+    }
     if (!UUID.test(orderId)) {
       throw new NotFoundException("Payment evidence unavailable");
     }

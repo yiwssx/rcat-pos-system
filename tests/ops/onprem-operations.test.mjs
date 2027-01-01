@@ -14,12 +14,16 @@ const readiness = root + "/scripts/ops/onprem-readiness.mjs";
 const snapshot = root + "/scripts/ops/onprem-snapshot-freshness.py";
 
 function execute(command, args, env = {}, input) {
-  return spawnSync(command, args, {
+  const options = {
     encoding: "utf8",
     env: { ...process.env, ...env },
     input,
     timeout: 12_000,
-  });
+    shell: false,
+  };
+  if (command === "bash") return spawnSync("bash", args, options);
+  if (command === "python3") return spawnSync("python3", args, options);
+  throw new Error("Unsupported local test command");
 }
 
 async function executeNode(script, env) {

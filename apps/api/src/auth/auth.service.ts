@@ -7,6 +7,7 @@ import {
 import { PoolClient } from "pg";
 import {
   digestOpaqueSecret,
+  encodeHostCookies,
   hashPassword,
   verifyPassword,
   newOpaqueSecret,
@@ -28,7 +29,6 @@ type ActiveSession = {
   csrf_digest: Buffer;
   platform_role: "super_admin" | "admin" | "merchant" | null;
 };
-const COOKIE_LIFETIME_SECONDS = 12 * 60 * 60;
 
 @Injectable()
 export class AuthService {
@@ -184,23 +184,10 @@ export class AuthService {
   }
 
   csrfCookie(secret: string): string {
-    digestOpaqueSecret(secret);
-    return [
-      `${CSRF_COOKIE}=${secret}`,
-      "Secure",
-      "SameSite=Lax",
-      "Path=/",
-      `Max-Age=${COOKIE_LIFETIME_SECONDS}`,
-    ].join("; ");
+    return encodeHostCookies([{ name: CSRF_COOKIE, value: secret }])[0]!;
   }
 
   clearCsrfCookie(): string {
-    return [
-      `${CSRF_COOKIE}=`,
-      "Secure",
-      "SameSite=Lax",
-      "Path=/",
-      "Max-Age=0",
-    ].join("; ");
+    return encodeHostCookies([{ name: CSRF_COOKIE, clear: true }])[0]!;
   }
 }

@@ -15,6 +15,9 @@ export function validatePaymentSlipPng(raw: unknown): {
   sha256: Buffer;
 } {
   if (
+    typeof raw !== "object" ||
+    raw === null ||
+    Array.isArray(raw) ||
     !Buffer.isBuffer(raw) ||
     raw.length < 80 ||
     raw.length > MAX_SLIP_BYTES ||
