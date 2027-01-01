@@ -35,7 +35,7 @@
     "@nestjs/platform-express": "11.2.15",
     "@ng-icons/core": ">=32.0.0 <34.0.0",
     "@ng-icons/lucide": ">=32.0.0 <34.0.0",
-    "@spartan-ng/brain": "1.9.0",
+    "@spartan-ng/brain": "1.11.3",
     "class-variance-authority": "^0.7.0",
     "clsx": "^2.1.1",
     "jsqr": "1.4.0",
