@@ -67,7 +67,7 @@
     "tsx": "^4.20.0",
     "tw-animate-css": "^1.5.0",
     "typescript": "~6.0.0",
-    "vitest": "^4.0.0"
+    "vitest": "^5.1.2"
   },
   "pnpm": {
     "overrides": {
